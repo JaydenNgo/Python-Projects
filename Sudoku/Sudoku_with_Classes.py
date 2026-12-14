@@ -10,7 +10,7 @@ def shrink(l):
 
 
 def new_board():
-    return [[list(range(1,10)) for i in range(9)] for j in range(9)]
+    return [[list(range(1,10)) for _ in range(9)] for _ in range(9)]
 
 
 #[1,2,3][4,5,6][7,8,9]
@@ -22,15 +22,11 @@ def bound(num):
 def clone(board):
   return [[[k for k in j] for j in i] for i in board]
 
-def print_board_clean(board):
-    for i in board:
-        for j in i:
-            if len(j) == 1:
-                print(j, end=' ')
-        else:
-            print("[.]", end=' ')
-        print()
-    print()
+def print_option(l):
+    if len(l) == 1:
+        print(l, end=' ')
+    else:
+        print("[.]", end=' ')
 
 find_empty_count = 0
 clear_count = 0
@@ -61,30 +57,24 @@ class Board:
     def print_board_clean(self):
         for i in self.board:
             for j in i:
-                if len(j) == 1:
-                    print(j, end=' ')
-                else:
-                    print("[.]", end=' ')
+                print_option(j)
             print()
         print()
 
     def print_board_thirds(self):
-        print(f"|{'-'*13}|{'-'*13}|{'-'*13}|")
+        line = '-'*13
+        print(f"|{line}|{line}|{line}|")
         for index_row,i in enumerate(self.board,1):
             for index_col,j in enumerate(i,1):
                 if index_col == 1:
                     print("|", end=' ')
-                if len(j) == 1:
-                    print(j, end=' ')
-                else:
-                    print("[.]", end=' ')
+                    
+                print_option(j)
                 if not index_col%3:
                     print("|", end=' ')
             print()
             if not index_row%3:
-                vert = "|" + "-" * 13
-                print(f"{vert*3}|")
-                print("", end = "")
+                print(f"|{line}|{line}|{line}|")
         print()
 
     #Clones board without changing original
@@ -121,7 +111,6 @@ class Board:
                         return False                        #If duplicate found, raise error     
                     else:
                         save.add(singleton)                 #Otherwise save to be checked and skip remove
-                        continue                            #?
             
                 elif num in seq: 
                     seq.remove(num)
@@ -267,17 +256,16 @@ start_board = [
 '''
 
 x = 'x'
-
 start_board = [
-    [4, 5, x, x, x, x, x, x, x], 
-    [x, x, x, x, 7, x, 6, x, x], 
-    [x, x, x, x, x, x, x, 2, 8], 
-    [x, x, x, 9, 5, x, x, x, x], 
-    [x, x, 6, x, x, x, x, 1, x], 
-    [x, 2, x, 6, x, x, x, x, x], 
-    [x, x, x, x, x, x, 4, x, 6], 
-    [x, 7, x, x, 4, x, x, x, x], 
-    [x, x, 8, x, x, 9, x, x, x]
+  [4, 5, x, x, x, x, x, x, x], 
+  [x, x, x, x, 7, x, 6, x, x], 
+  [x, x, x, x, x, x, x, 2, 8], 
+  [x, x, x, 9, 5, x, x, x, x], 
+  [x, 8, 6, x, x, x, x, x, x], 
+  [x, 2, x, 6, x, x, x, x, x], 
+  [x, x, x, x, x, x, 4, 7, 6], 
+  [x, 7, x, x, 4, 5, x, x, x], 
+  [x, x, 8, x, x, 9, x, x, x]
 ]
 
 original = Board(new_board(), 9**3, 0, set())  #New board
