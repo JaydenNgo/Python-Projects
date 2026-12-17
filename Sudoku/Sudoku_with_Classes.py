@@ -1,5 +1,20 @@
 import time
 
+def verify_board(board):
+    for row in board:
+        if len(set(row)) != 9:
+            return False
+    for i in range(9):
+        col = [board[j][i] for j in range(9)]
+        if len(set(col)) != 9:
+            return False
+    for x in range(1,8,3):
+        for y in range(1,8,3):
+            square = [board[i][j] for j in range(*bound(y)) for i in range(*bound(x))]
+            if len(set(square)) != 9:
+                return False
+    return True
+
 # make it so all of the counts are class attributes instead of globals
 
 # make multiscan return the list of solutions
@@ -13,15 +28,16 @@ def new_board():
     return [[list(range(1,10)) for _ in range(9)] for _ in range(9)]
 
 
-#[1,2,3][4,5,6][7,8,9]
-#Help figure out which square you are in
+# [1,2,3][4,5,6][7,8,9]
+# Help figure out which third you are in
 def bound(num):
     a = 3*(num//3)
     return (a,a+3)
 
 def clone(board):
-  return [[[k for k in j] for j in i] for i in board]
+  return [[j.copy() for j in i] for i in board]
 
+# if one option, print it, else [.]
 def print_option(l):
     if len(l) == 1:
         print(l, end=' ')
@@ -30,7 +46,8 @@ def print_option(l):
 
 find_empty_count = 0
 clear_count = 0
-
+skipped = 0
+ccc = 0
 class Board:
     def __init__(self, board, size, next_empty, checked):
         self.board = board
@@ -38,13 +55,6 @@ class Board:
         self.next_empty = next_empty
         self.checked = checked
 
-    #Print board with all possibilities in list format
-    def print_board(self):
-        for i in self.board:
-            print(i)
-            print()
-        print()
-  
     # Prints board with all possibilities in string format
     def print_board_smol(self):
         for i in self.board:
@@ -53,7 +63,7 @@ class Board:
             print()
         print()
   
-    #Print board as if it was a real sudoku board
+    # Print board as if it was a real sudoku board
     def print_board_clean(self):
         for i in self.board:
             for j in i:
@@ -61,6 +71,7 @@ class Board:
             print()
         print()
 
+    # Print board with explicit thirds margins
     def print_board_thirds(self):
         line = '-'*13
         print(f"|{line}|{line}|{line}|")
@@ -68,8 +79,9 @@ class Board:
             for index_col,j in enumerate(i,1):
                 if index_col == 1:
                     print("|", end=' ')
-                    
+
                 print_option(j)
+
                 if not index_col%3:
                     print("|", end=' ')
             print()
@@ -77,7 +89,7 @@ class Board:
                 print(f"|{line}|{line}|{line}|")
         print()
 
-    #Clones board without changing original
+    # Clones board without changing original
     def deep_clone(self):
         return Board(clone(self.board), self.size, self.next_empty, self.checked.copy())
   
@@ -91,12 +103,9 @@ class Board:
     # returns False if clearing creates a duplicate/contradiction
     # returns True if successful
     def clear_all(self,num,x,y):
-        row =    (self.board[x][i] for i in range(9))
-        col =    (self.board[i][y] for i in range(9))
-        square = (self.board[i][j] for j in range(*bound(y)) for i in range(*bound(x)))
-        # row =    [self.board[x][i] for i in range(9)]
-        # col =    [self.board[i][y] for i in range(9)]
-        # square = [self.board[i][j] for j in range(*bound(y)) for i in range(*bound(x))]
+        row =    [self.board[x][i] for i in range(9)]
+        col =    [self.board[i][y] for i in range(9)]
+        square = [self.board[i][j] for j in range(*bound(y)) for i in range(*bound(x))]
 
         self.checked.add((x,y))
     
@@ -128,6 +137,7 @@ class Board:
             for i in range(9):
                 for j in range(9):
                     if (i,j) in self.checked:                          #If coordinate in checked, skip
+                        global skipped; skipped += 1
                         continue
                     if len(self.board[i][j]) == 1:
                         if not self.clear_all(self.board[i][j][0],i,j):  #If produced error, raise unsolvable to Multiscan()
@@ -159,7 +169,6 @@ class Board:
                 b.next_empty = i
                 b.multiscan(solution)                         
             else:                                   #Save if solved  
-                #solutions.append(b.deep_clone())
                 solution.append(b.board)
         
     # Calls multiscan() and returns list of all solutions
@@ -264,7 +273,7 @@ start_board = [
   [x, 8, 6, x, x, x, x, x, x], 
   [x, 2, x, 6, x, x, x, x, x], 
   [x, x, x, x, x, x, 4, 7, 6], 
-  [x, 7, x, x, 4, 5, x, x, x], 
+  [x, 7, x, x, 4, x, x, 1, x], 
   [x, x, 8, x, x, 9, x, x, x]
 ]
 
@@ -301,17 +310,26 @@ if test:
         duration = time.perf_counter()-start
 
         total_time += duration
-        print(f"\n{len(solulu)} Solutions")
         print(f"Runtime: {duration//60} min {duration%60:.3} s\n")
-        print(f"~ {multi_count/duration:.7} boards checked per second")
-        print(f"~ {multi_count} boards checked total")
-        print(f"Find empty checks {find_empty_count:,}")
-        print(f"Clear checks {clear_count:,}")
-        print("\n\n\n")
-        original.print_board_thirds()
+        if times == 1:
+            print(f"\n{len(solulu)} Solutions")
+            print(f"~ {multi_count/duration:.7} boards checked per second")
+            print(f"~ {multi_count:,} boards checked total")
+            print(f"Find empty checks {find_empty_count:,}")
+            print(f"Clear checks {clear_count:,}")
+            print(f"Skips checks {skipped:,}")
+            print("\n\n\n")
+            original.print_board_thirds()
     avg_time = total_time/times
     print(f"Average Runtime: {avg_time//60} min {avg_time%60:.3} s\n")
 
+for board in solulu:
+    board = [[k[0] for k in j] for j in board]
+    
+    if not verify_board(board):
+        print("ISSUEE")
+else:
+    print("All solutions appear valid")
 
 '''
 for board in solulu:
