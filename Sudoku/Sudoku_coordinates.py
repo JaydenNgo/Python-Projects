@@ -48,7 +48,7 @@ coordinates = [(i,j) for i in range(9) for j in range(9)]
 
 find_empty_count = 0
 clear_count = 0
-
+ccc = 0
 class Board:
     def __init__(self, board, size, not_checked):
         self.board = board
@@ -145,10 +145,11 @@ class Board:
         if len(self.not_checked) < 1:
             return
         i,j = self.not_checked[0]
-        #self.print_board_smol()
-        global multi_count; multi_count += len(self.board[i][j])
+        
+        # global multi_count; multi_count += len(self.board[i][j])
         for k in self.board[i][j]:                #Assert that each option is correct/valid
             b = self.deep_clone()
+            # global ccc; ccc += 1
             b.insert(k,i,j)
             print(k, i, j)
             solved = b.scan()
@@ -158,6 +159,7 @@ class Board:
                 b.multiscan(solution)                         
             else:                                   #Save if solved  
                 #solutions.append(b.deep_clone())
+                print("solulu")
                 solution.append(b.board)
         
     # Calls multiscan() and returns list of all solutions
