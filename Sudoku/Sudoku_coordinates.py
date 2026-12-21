@@ -50,7 +50,7 @@ find_empty_count = 0
 clear_count = 0
 ccc = 0
 class Board:
-    def __init__(self, board, size, not_checked):
+    def __init__(self, board: list[list[list[int]]], size: int, not_checked: list[tuple]):
         self.board = board
         self.size = size
         self.not_checked = not_checked
@@ -140,7 +140,7 @@ class Board:
             if new == 81: return True                              #If board is full, flag as solved
             #else scan again
 
-    # Recursively tries all combinations of given board and addes them to solutions
+    # Recursively tries all combinations of given board and adds them to solutions
     def multiscan(self, solution):
         if len(self.not_checked) < 1:
             return
@@ -149,17 +149,13 @@ class Board:
         # global multi_count; multi_count += len(self.board[i][j])
         for k in self.board[i][j]:                #Assert that each option is correct/valid
             b = self.deep_clone()
-            # global ccc; ccc += 1
             b.insert(k,i,j)
-            #print(k, i, j)
             solved = b.scan()
             if solved is None:                      #If board produced error, skip the option
                 continue                              
             elif not solved:                        #Recursively move to the next square and transfer new checked list
                 b.multiscan(solution)                         
             else:                                   #Save if solved  
-                #solutions.append(b.deep_clone())
-                #print("solulu")
                 solution.append(b.board)
         
     # Calls multiscan() and returns list of all solutions
@@ -293,7 +289,7 @@ solutions = []
 
 test = True
 if test:
-    times = 5
+    times = 1
     total_time = 0
     for i in range(times):
         start = time.perf_counter()

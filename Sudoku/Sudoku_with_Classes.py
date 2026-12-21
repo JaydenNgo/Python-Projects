@@ -1,5 +1,8 @@
 import time
 
+def mean(l: list):
+    return sum(l) / len(l)
+
 def verify_board(board):
     for row in board:
         if len(set(row)) != 9:
@@ -48,8 +51,10 @@ find_empty_count = 0
 clear_count = 0
 skipped = 0
 ccc = 0
+timing = {"clone":[], "insert":[], "scan":[], "find":[]}
+
 class Board:
-    def __init__(self, board, size, next_empty, checked):
+    def __init__(self, board: list[list[list[int]]], size: int, next_empty: int, checked: set):
         self.board = board
         self.size = size
         self.next_empty = next_empty
@@ -94,7 +99,7 @@ class Board:
         return Board(clone(self.board), self.size, self.next_empty, self.checked.copy())
   
     # Sets square to 1 number, Adjust self.size, automatically calls clear_all()
-    def insert(self,num,x,y):
+    def insert(self, num: int, x: int, y: int):
         self.size -= len(self.board[x][y])-1
         self.board[x][y] = [num]
         self.clear_all(num,x,y)
@@ -102,13 +107,12 @@ class Board:
     # Clears row, column, and square of a coordinate of num 
     # returns False if clearing creates a duplicate/contradiction
     # returns True if successful
-    def clear_all(self,num,x,y):
+    def clear_all(self, num: int, x: int, y: int):
         row =    [self.board[x][i] for i in range(9)]
         col =    [self.board[i][y] for i in range(9)]
         square = [self.board[i][j] for j in range(*bound(y)) for i in range(*bound(x))]
 
         self.checked.add((x,y))
-    
         #(row,col,square)
         for seq_type in (row,col,square):
             save = set()
@@ -121,7 +125,7 @@ class Board:
                     else:
                         save.add(singleton)                 #Otherwise save to be checked and skip remove
             
-                elif num in seq: 
+                elif num in seq:
                     seq.remove(num)
                     self.size -= 1
         
@@ -157,16 +161,38 @@ class Board:
 
     # Recursively tries all combinations of given board and addes them to solutions
     def multiscan(self, solution):
+        start = time.perf_counter()
         i,j = self.find_empty()
+        end = time.perf_counter()
+        timing["find"].append(end-start)
+
+
         global multi_count; multi_count += len(self.board[i][j])
         for k in self.board[i][j]:                #Assert that each option is correct/valid
+            """start = time.perf_counter()
             b = self.deep_clone()
-            b.insert(k,i,j)
+            end = time.perf_counter()
+            timing["clone"].append(end-start)
+
+            start = time.perf_counter()
+            b.insert(k,i,j) 
+            end = time.perf_counter()
+            timing["insert"].append(end-start)
+            
+
+            start = time.perf_counter()
+            solved = b.scan()
+            end = time.perf_counter()
+            timing["scan"].append(end-start)"""
+
+            b = self.deep_clone()
+            b.insert(k,i,j) 
             solved = b.scan()
             if solved is None:                      #If board produced error, skip the option
                 continue                              
             elif not solved:                        #Recursively move to the next square and transfer new checked list
-                b.next_empty = i
+                b.next_empty = i if j < 8 else i + 1
+                #b.next_empty = i
                 b.multiscan(solution)                         
             else:                                   #Save if solved  
                 solution.append(b.board)
@@ -270,7 +296,7 @@ start_board = [
   [x, x, x, x, 7, x, 6, x, x], 
   [x, x, x, x, x, x, x, 2, 8], 
   [x, x, x, 9, 5, x, x, x, x], 
-  [x, 8, 6, x, x, x, x, x, x], 
+  [x, x, 6, x, x, x, x, x, x], 
   [x, 2, x, 6, x, x, x, x, x], 
   [x, x, x, x, x, x, 4, 7, 6], 
   [x, 7, x, x, 4, x, x, 1, x], 
@@ -302,7 +328,7 @@ solutions = []
 
 test = True
 if test:
-    times = 1
+    times = 5
     total_time = 0
     for i in range(times):
         start = time.perf_counter()
@@ -319,17 +345,20 @@ if test:
             print(f"Clear checks {clear_count:,}")
             print(f"Skips checks {skipped:,}")
             print("\n\n\n")
-            original.print_board_thirds()
+            #original.print_board_thirds()
     avg_time = total_time/times
     print(f"Average Runtime: {avg_time//60} min {avg_time%60:.3} s\n")
 
-for board in solulu:
-    board = [[k[0] for k in j] for j in board]
+# for funcs, timings in timing.items():
+#     print(f"{funcs}: {mean(timings)}")
+
+# for board in solulu:
+#     board = [[k[0] for k in j] for j in board]
     
-    if not verify_board(board):
-        print("ISSUEE")
-else:
-    print("All solutions appear valid")
+#     if not verify_board(board):
+#         print("ISSUEE")
+# else:
+#     print("All solutions appear valid")
 
 '''
 for board in solulu:
