@@ -131,7 +131,7 @@ class Board:
     def scan(self):
         while True:
             prev = self.size                                       #Save previous size
-            for i,j in self.not_checked:
+            for i,j in list(self.not_checked):
                 if len(self.board[i][j]) == 1:
                     if not self.clear_all(self.board[i][j][0],i,j):  #If produced error, raise unsolvable to Multiscan()
                         return None
@@ -151,7 +151,7 @@ class Board:
             b = self.deep_clone()
             # global ccc; ccc += 1
             b.insert(k,i,j)
-            print(k, i, j)
+            #print(k, i, j)
             solved = b.scan()
             if solved is None:                      #If board produced error, skip the option
                 continue                              
@@ -159,7 +159,7 @@ class Board:
                 b.multiscan(solution)                         
             else:                                   #Save if solved  
                 #solutions.append(b.deep_clone())
-                print("solulu")
+                #print("solulu")
                 solution.append(b.board)
         
     # Calls multiscan() and returns list of all solutions
@@ -261,7 +261,7 @@ start_board = [
   [x, x, x, x, 7, x, 6, x, x], 
   [x, x, x, x, x, x, x, 2, 8], 
   [x, x, x, 9, 5, x, x, x, x], 
-  [x, 8, 6, x, x, x, x, x, x], 
+  [x, x, 6, x, x, x, x, x, x], 
   [x, 2, x, 6, x, x, x, x, x], 
   [x, x, x, x, x, x, 4, 7, 6], 
   [x, 7, x, x, 4, x, x, 1, x], 
@@ -293,7 +293,7 @@ solutions = []
 
 test = True
 if test:
-    times = 1
+    times = 5
     total_time = 0
     for i in range(times):
         start = time.perf_counter()
@@ -313,10 +313,10 @@ if test:
     avg_time = total_time/times
     print(f"Average Runtime: {avg_time//60} min {avg_time%60:.3} s\n")
 
-for board in solulu:
-    board = [[k[0] for k in j] for j in board]
-    if not verify_board(board):
-        print("ISSUEE")
+# for board in solulu:
+#     board = [[k[0] for k in j] for j in board]
+#     if not verify_board(board):
+#         print("ISSUEE")
 
 '''
 for board in solulu:
