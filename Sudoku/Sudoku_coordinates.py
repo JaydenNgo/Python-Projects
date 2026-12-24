@@ -48,7 +48,8 @@ coordinates = [(i,j) for i in range(9) for j in range(9)]
 
 find_empty_count = 0
 clear_count = 0
-ccc = 0
+issues = 0
+
 class Board:
     def __init__(self, board: list[list[list[int]]], size: int, not_checked: list[tuple]):
         self.board = board
@@ -114,6 +115,7 @@ class Board:
                 if len(seq) == 1:
                     singleton = seq[0]
                     if singleton in save:
+                        global issues; issues += 1
                         return False                        #If duplicate found, raise error     
                     else:
                         save.add(singleton)                 #Otherwise save to be checked and skip remove
@@ -146,7 +148,7 @@ class Board:
             return
         i,j = self.not_checked[0]
         
-        # global multi_count; multi_count += len(self.board[i][j])
+        global multi_count; multi_count += len(self.board[i][j])
         for k in self.board[i][j]:                #Assert that each option is correct/valid
             b = self.deep_clone()
             b.insert(k,i,j)
@@ -257,7 +259,7 @@ start_board = [
   [x, x, x, x, 7, x, 6, x, x], 
   [x, x, x, x, x, x, x, 2, 8], 
   [x, x, x, 9, 5, x, x, x, x], 
-  [x, x, 6, x, x, x, x, x, x], 
+  [x, 8, 6, x, x, x, x, x, x], 
   [x, 2, x, 6, x, x, x, x, x], 
   [x, x, x, x, x, x, 4, 7, 6], 
   [x, 7, x, x, 4, x, x, 1, x], 
@@ -304,8 +306,9 @@ if test:
             print(f"~ {multi_count} boards checked total")
             print(f"Find empty checks {find_empty_count:,}")
             print(f"Clear checks {clear_count:,}")
+            print(f"Issues created: {issues:,}")
             print("\n\n\n")
-            original.print_board_thirds()
+            #original.print_board_thirds()
     avg_time = total_time/times
     print(f"Average Runtime: {avg_time//60} min {avg_time%60:.3} s\n")
 
@@ -318,6 +321,5 @@ if test:
 for board in solulu:
   print_board_clean(board)
 '''
-
 
 
