@@ -49,7 +49,7 @@ coordinates = [(i,j) for i in range(9) for j in range(9)]
 find_empty_count = 0
 clear_count = 0
 issues = 0
-
+clear_all_count = 0
 class Board:
     def __init__(self, board: list[list[list[int]]], size: int, not_checked: list[tuple]):
         self.board = board
@@ -101,12 +101,17 @@ class Board:
     # returns False if clearing creates a duplicate/contradiction
     # returns True if successful
     def clear_all(self,num,x,y):
+        global clear_all_count; clear_all_count += 1
         row =    [self.board[x][i] for i in range(9)]
         col =    [self.board[i][y] for i in range(9)]
-        square = [self.board[i][j] for j in range(*bound(y)) for i in range(*bound(x))]
+        square = [self.board[i][j] for i in range(*bound(x)) for j in range(*bound(y))]
 
         self.not_checked.remove((x,y))
-    
+
+        self.print_board_clean()
+        for rows in square:
+            print(rows)
+        input()
         #(row,col,square)
         for seq_type in (row,col,square):
             save = set()
@@ -306,6 +311,7 @@ if test:
             print(f"~ {multi_count} boards checked total")
             print(f"Find empty checks {find_empty_count:,}")
             print(f"Clear checks {clear_count:,}")
+            print(f"Clear_all calls: {clear_all_count:,}")
             print(f"Issues created: {issues:,}")
             print("\n\n\n")
             #original.print_board_thirds()
