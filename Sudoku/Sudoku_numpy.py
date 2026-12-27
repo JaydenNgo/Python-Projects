@@ -1,10 +1,10 @@
 import time
+import numpy as np
 
-# make it so all of the counts are class attributes instead of globals
 
-# make multiscan return the list of solutions
-
-Zeroes = [0] * 9
+def mean(l: list):
+    return sum(l) / len(l)
+# maybe use np.int8 instead of int python
 
 # 12.45.7.9
 def shrink(l):
@@ -15,10 +15,8 @@ def shrink(l):
 
 
 def new_board():
-    return [[[1] * 9 for _ in range(9)] for _ in range(9)]
+    return np.ones((9, 9, 9), dtype=int)
 
-def clone(board):
-    return [[[k for k in j] for j in i] for i in board]
 
 #[1,2,3][4,5,6][7,8,9]
 #Help figure out which square you are in
@@ -30,20 +28,24 @@ def bound(num):
 
 def print_option(j):
     if sum(j) == 1:
-        print(f"[{j.index(1) + 1}]", end=' ')
+        print(f"[{np.argmax(j) + 1}]", end=' ')
     else:
         print("[.]", end=' ')
 
 
 find_empty_count = 0
 clear_count = 0
+t = 0
+timing = {"clone":[], "insert":[], "scan":[], "find":[]}
 
 class Board:
-    def __init__(self, board: list[list[list]], size: int, next_empty: int, checked: set):
-        self.board = board
+    def __init__(self, board: np.ndarray[int], size: int, not_checked: list):
+        # Rows
+        self.board = board              
+        # Cols            
+        self.transp = self.board.transpose(1, 0, 2)
         self.size = size
-        self.next_empty = next_empty
-        self.checked = checked
+        self.not_checked = not_checked
 
     # Prints board with all possibilities in string format
     def print_board_smol(self):
@@ -80,40 +82,66 @@ class Board:
 
     #Clones board without changing original
     def deep_clone(self):
-        return Board(clone(self.board), self.size, self.next_empty, self.checked.copy())
+        return Board(self.board.copy(), self.size, self.not_checked.copy())
   
     # Sets square to 1 number, Adjust self.size, automatically calls clear_all()
-    def insert(self,num,x,y):
+    def insert(self,num: int, x: int, y: int):
         self.size -= sum(self.board[x][y])-1
-        self.board[x][y][:] = Zeroes
+        self.board[x][y].fill(0)
         self.board[x][y][num-1] = 1
-       
         self.clear_all(num,x,y)
 
     # Clears row, column, and square of a coordinate of num 
     # returns False if clearing creates a duplicate/contradiction
     # returns True if successful
     def clear_all(self,num,x,y):
-        row =    [self.board[x][i] for i in range(9)]
-        col =    [self.board[i][y] for i in range(9)]
-        square = [self.board[i][j] for j in range(*bound(y)) for i in range(*bound(x))]
+        self.not_checked.remove((x,y))
+        #row =    [self.board[x][i] for i in range(9)]
+        #col =    [self.board[i][y] for i in range(9)]
+        # box = [self.board[i][j] 
+        #           for i in range(*bound(x))
+        #           for j in range(*bound(y)) 
+        #           ]
 
-        self.checked.add((x,y))
+        row = self.board[x]
+        col = self.transp[y]
 
-        for seq_type in (row,col,square):
+        box_view = self.board[slice(*bound(x)), slice(*bound(y))]
+        box = np.empty(9, dtype=object)
+        box[:] = [box_view[i, j] for i in range(3) for j in range(3)]
+        # box = np.fromiter((box_view[i, j] for i in range(3) for j in range(3)), dtype=object, count=9)
+        
+
+        for seq_type in (row,col,box):
             save = set()
-            for seq in seq_type:
+            """
+            seq = seq_type[, num-1]
+            self.size -= sum(seq)
+            seq.fill(0)
+
+            singles = seq[sum(seq) == 1]
+            singletons = np.argmax(singles) + 1 ?
+            if len(singletons) != len(set(singletons)):
+                return False
+            """
+
+            print(seq_type)
+            # print()
+            # seq = seq_type[:, num-1]
+            # print(seq)
+            input()
+            for square in seq_type:
                 global clear_count; clear_count+= 1
-                if sum(seq) == 1:
-                    singleton = seq.index(1) + 1
+                if sum(square) == 1:
+                    singleton = np.argmax(square) + 1
                     if singleton in save:
                         return False                        #If duplicate found, raise error     
                     else:
                         save.add(singleton)                 #Otherwise save to be checked and skip remove
             
-                elif seq[num-1]:                            #if still an option
+                elif square[num-1]:                            #if still an option
                     #seq.remove(num)
-                    seq[num-1] = 0
+                    square[num-1] = 0
                     self.size -= 1
         
         return True
@@ -125,47 +153,51 @@ class Board:
     def scan(self):
         while True:
             prev = self.size                                       #Save previous size
-            for i in range(9):
-                for j in range(9):
-                    if (i,j) in self.checked:                          #If coordinate in checked, skip
-                        continue
-                    if sum(self.board[i][j]) == 1:
-                        singleton = self.board[i][j].index(1) + 1
-                        if not self.clear_all(singleton,i,j):       #If produced error, raise unsolvable to Multiscan()
-                            return None
+            for i,j in list(self.not_checked):
+                if sum(self.board[i][j]) == 1:
+                    singleton = np.argmax(self.board[i][j]) + 1
+                    if not self.clear_all(singleton,i,j):       #If produced error, raise unsolvable to Multiscan()
+                        return None
             new = self.size
             if new == prev: return False                           #If size doesn't change, return unsolved
             if new == 81: return True                              #If board is full, flag as solved
             #else scan again   
 
-    # Returns coordinate of next square that isn't determined
-    def find_empty(self):
-        for i in range(self.next_empty,9):
-            for j in range(9):
-                global find_empty_count; find_empty_count += 1
-                if sum(self.board[i][j]) != 1:
-                    return (i,j)
-
     # Recursively tries all combinations of given board and addes them to solutions
     def multiscan(self, solution):
-        #print(len(self.checked), self.size)
-        i,j = self.find_empty()
+        start = time.perf_counter()
+        if len(self.not_checked) < 1:
+            return
+        i,j = self.not_checked[0]
+        end = time.perf_counter()
+        timing["find"].append(end-start)
         global multi_count; multi_count += sum(self.board[i][j])
         #print(self.board[i][j])
         for value, valid in enumerate(self.board[i][j],1):                #Assert that each option is correct/valid
             if valid:
+                start = time.perf_counter()
                 b = self.deep_clone()
-                b.insert(value,i,j)
+                end = time.perf_counter()
+                timing["clone"].append(end-start)
+    
+                start = time.perf_counter()
+                b.insert(value,i,j) 
+                end = time.perf_counter()
+                timing["insert"].append(end-start)
+                
+    
+                start = time.perf_counter()
                 solved = b.scan()
+                end = time.perf_counter()
+                timing["scan"].append(end-start)
                 if solved is None:                      #If board produced error, skip the option
                     continue                              
                 elif not solved:                        #Recursively move to the next square and transfer new checked list
                     b.next_empty = i
-                    
                     b.multiscan(solution)                         
                 else:                                   #Save if solved  
-                    #solutions.append(b.deep_clone())
-                    solution.append(b.board)
+                    #print("solulu")
+                    solution.append(b.board)             
         
     # Calls multiscan() and returns list of all solutions
     def all_solutions(self):
@@ -173,7 +205,9 @@ class Board:
         self.multiscan(solutions)
         return solutions
 
-
+# start = time.perf_counter()
+# end = time.perf_counter()
+# print(end-start)
 
 #Take input and clear new inputs
 '''
@@ -263,7 +297,7 @@ start_board = [
 x = 'x'
 
 start_board = [
-  [4, 5, x, x, x, x, x, x, x], 
+  [4, 5, 1, x, x, x, x, x, x], 
   [x, x, x, x, 7, x, 6, x, x], 
   [x, x, x, x, x, x, x, 2, 8], 
   [x, x, x, 9, 5, x, x, x, x], 
@@ -273,8 +307,8 @@ start_board = [
   [x, 7, x, x, 4, x, x, 1, x], 
   [x, x, 8, x, x, 9, x, x, x]
 ]
-
-original = Board(new_board(), 9**3, 0, set())  #New board
+coordinates = [(i,j) for i in range(9) for j in range(9)]
+original = Board(new_board(), 9**3, coordinates)  #New board
 
 for row, listt in enumerate(start_board):
     for col, num in enumerate(listt):
@@ -314,11 +348,12 @@ if test:
         print(f"Find empty checks {find_empty_count:,}")
         print(f"Clear checks {clear_count:,}")
         print("\n\n\n")
-        original.print_board_thirds()
+        #original.print_board_thirds()
     avg_time = total_time/times
     print(f"Average Runtime: {avg_time//60} min {avg_time%60:.3} s\n")
 
-
+for funcs, timings in timing.items():
+    print(f"{funcs}: {mean(timings)}")
 '''
 for board in solulu:
   print_board_clean(board)

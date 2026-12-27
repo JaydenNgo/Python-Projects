@@ -39,11 +39,10 @@ find_empty_count = 0
 clear_count = 0
 
 class Board:
-    def __init__(self, board: list[list[list]], size: int, next_empty: int, checked: set):
+    def __init__(self, board: list[list[list[int]]], size: int, not_checked: list):
         self.board = board
         self.size = size
-        self.next_empty = next_empty
-        self.checked = checked
+        self.not_checked = not_checked
 
     # Prints board with all possibilities in string format
     def print_board_smol(self):
@@ -80,7 +79,7 @@ class Board:
 
     #Clones board without changing original
     def deep_clone(self):
-        return Board(clone(self.board), self.size, self.next_empty, self.checked.copy())
+        return Board(clone(self.board), self.size, self.not_checked.copy())
   
     # Sets square to 1 number, Adjust self.size, automatically calls clear_all()
     def insert(self,num,x,y):
@@ -98,7 +97,7 @@ class Board:
         col =    [self.board[i][y] for i in range(9)]
         square = [self.board[i][j] for j in range(*bound(y)) for i in range(*bound(x))]
 
-        self.checked.add((x,y))
+        self.not_checked.remove((x,y))
 
         for seq_type in (row,col,square):
             save = set()
@@ -125,31 +124,21 @@ class Board:
     def scan(self):
         while True:
             prev = self.size                                       #Save previous size
-            for i in range(9):
-                for j in range(9):
-                    if (i,j) in self.checked:                          #If coordinate in checked, skip
-                        continue
-                    if sum(self.board[i][j]) == 1:
-                        singleton = self.board[i][j].index(1) + 1
-                        if not self.clear_all(singleton,i,j):       #If produced error, raise unsolvable to Multiscan()
-                            return None
+            for i,j in list(self.not_checked):
+                if sum(self.board[i][j]) == 1:
+                    singleton = self.board[i][j].index(1) + 1
+                    if not self.clear_all(singleton,i,j):       #If produced error, raise unsolvable to Multiscan()
+                        return None
             new = self.size
             if new == prev: return False                           #If size doesn't change, return unsolved
             if new == 81: return True                              #If board is full, flag as solved
             #else scan again   
 
-    # Returns coordinate of next square that isn't determined
-    def find_empty(self):
-        for i in range(self.next_empty,9):
-            for j in range(9):
-                global find_empty_count; find_empty_count += 1
-                if sum(self.board[i][j]) != 1:
-                    return (i,j)
-
     # Recursively tries all combinations of given board and addes them to solutions
     def multiscan(self, solution):
-        #print(len(self.checked), self.size)
-        i,j = self.find_empty()
+        if len(self.not_checked) < 1:
+            return
+        i,j = self.not_checked[0]
         global multi_count; multi_count += sum(self.board[i][j])
         #print(self.board[i][j])
         for value, valid in enumerate(self.board[i][j],1):                #Assert that each option is correct/valid
@@ -160,8 +149,6 @@ class Board:
                 if solved is None:                      #If board produced error, skip the option
                     continue                              
                 elif not solved:                        #Recursively move to the next square and transfer new checked list
-                    b.next_empty = i
-                    
                     b.multiscan(solution)                         
                 else:                                   #Save if solved  
                     #solutions.append(b.deep_clone())
@@ -274,7 +261,8 @@ start_board = [
   [x, x, 8, x, x, 9, x, x, x]
 ]
 
-original = Board(new_board(), 9**3, 0, set())  #New board
+coordinates = [(i,j) for i in range(9) for j in range(9)]
+original = Board(new_board(), 9**3, coordinates)  #New board
 
 for row, listt in enumerate(start_board):
     for col, num in enumerate(listt):
