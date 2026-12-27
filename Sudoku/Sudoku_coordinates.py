@@ -30,6 +30,18 @@ def new_board():
 
 # [1,2,3][4,5,6][7,8,9]
 # Help figure out which third you are in
+bounds = {
+          0: (0, 3),
+          1: (0, 3),
+          2: (0, 3),
+          3: (3, 6),
+          4: (3, 6),
+          5: (3, 6),
+          6: (6, 9),
+          7: (6, 9),
+          8: (6, 9),
+          }
+
 def bound(num):
     a = 3*(num//3)
     return (a,a+3)
@@ -104,14 +116,10 @@ class Board:
         global clear_all_count; clear_all_count += 1
         row =    [self.board[x][i] for i in range(9)]
         col =    [self.board[i][y] for i in range(9)]
-        square = [self.board[i][j] for i in range(*bound(x)) for j in range(*bound(y))]
+        square = [self.board[i][j] for i in range(*bounds[x]) for j in range(*bounds[y])]
 
         self.not_checked.remove((x,y))
 
-        self.print_board_clean()
-        for rows in square:
-            print(rows)
-        input()
         #(row,col,square)
         for seq_type in (row,col,square):
             save = set()
@@ -149,8 +157,6 @@ class Board:
 
     # Recursively tries all combinations of given board and adds them to solutions
     def multiscan(self, solution):
-        if len(self.not_checked) < 1:
-            return
         i,j = self.not_checked[0]
         
         global multi_count; multi_count += len(self.board[i][j])
@@ -264,7 +270,7 @@ start_board = [
   [x, x, x, x, 7, x, 6, x, x], 
   [x, x, x, x, x, x, x, 2, 8], 
   [x, x, x, 9, 5, x, x, x, x], 
-  [x, 8, 6, x, x, x, x, x, x], 
+  [x, x, 6, x, x, x, x, x, x], 
   [x, 2, x, 6, x, x, x, x, x], 
   [x, x, x, x, x, x, 4, 7, 6], 
   [x, 7, x, x, 4, x, x, 1, x], 
@@ -308,11 +314,11 @@ if test:
         if times == 1:
             print(f"\n{len(solulu)} Solutions")
             print(f"~ {multi_count/duration:.7} boards checked per second")
-            print(f"~ {multi_count} boards checked total")
+            print(f"~ {multi_count:,} boards checked total")
             print(f"Find empty checks {find_empty_count:,}")
             print(f"Clear checks {clear_count:,}")
             print(f"Clear_all calls: {clear_all_count:,}")
-            print(f"Issues created: {issues:,}")
+            print(f"Issues detected: {issues:,}")
             print("\n\n\n")
             #original.print_board_thirds()
     avg_time = total_time/times
