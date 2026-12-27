@@ -102,17 +102,16 @@ class Board:
     def insert(self, num: int, x: int, y: int):
         self.size -= len(self.board[x][y])-1
         
-        big_x, big_y = x//3, y//3
-        small_x, small_y = x%3, y%3
-        #print(self.board[x][y])
         self.board[x][y] = [num]
 
         self.col[y][x] = [num]
         self.col[y] = [self.board[i][y] for i in range(9)]
-        #print(self.box[big_x][big_y][3*small_x+small_y])
+
+        big_x, big_y = x//3, y//3
+        small_x, small_y = x%3, y%3
+
         self.box[big_x][big_y][3*small_x + small_y] = [num]
         self.box[big_x][big_y] = [self.board[i][j] for j in range(*bound(y)) for i in range(*bound(x))]
-        #input()
         self.clear_all(num,x,y)
 
     # Clears row, column, and square of a coordinate of num 
@@ -281,7 +280,7 @@ start_board = [
   [x, x, x, x, 7, x, 6, x, x], 
   [x, x, x, x, x, x, x, 2, 8], 
   [x, x, x, 9, 5, x, x, x, x], 
-  [x, 8, 6, x, x, x, x, x, x], 
+  [x, x, 6, x, x, x, x, x, x], 
   [x, 2, x, 6, x, x, x, x, x], 
   [x, x, x, x, x, x, 4, 7, 6], 
   [x, 7, x, x, 4, x, x, 1, x], 
@@ -313,7 +312,7 @@ solutions = []
 
 test = True
 if test:
-    times = 1
+    times = 5
     total_time = 0
     for i in range(times):
         start = time.perf_counter()
