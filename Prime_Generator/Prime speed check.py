@@ -4,87 +4,87 @@ import math
 import array
 
 def sqrt(x):
-  return math.sqrt(x)
+	return math.sqrt(x)
 
 def speedcheck(func, inp):
-  start = time.time()
-  x = [i for i in func(inp)]
-  end = time.time()-start
-  print(end, "seconds")
-  return x, end
+	start = time.time()
+	x = [i for i in func(inp)]
+	end = time.time()-start
+	print(end, "seconds")
+	return x, end
 
 
 def prime(n):
-  primes = []
-  num = 2
-  while num <= n:
-    for prime in primes:
-      # Not prime
-      if num//prime == num/prime:
-        num += 1
-        break
-    else:
-      primes.append(num)
-      yield num
-      num += 1
+	primes = []
+	num = 2
+	while num <= n:
+		for prime in primes:
+			# Not prime
+			if num//prime == num/prime:
+				num += 1
+				break
+		else:
+			primes.append(num)
+			yield num
+			num += 1
 
 def primesqrt(n):
-  primes = [2]
-  num = 2
-  while num <= n:
-    #Remove int for visual
-    maxsearch = sqrt(num)
-    for prime in primes:
-      # Passed the sqrt mark
-      if prime > maxsearch:
-        primes.append(num)
-        yield num
-        num += 1
-        break
-      # Not prime
-      if num//prime == num/prime:
-        num += 1
-        break
+	primes = [2]
+	num = 2
+	while num <= n:
+		#Remove int for visual
+		maxsearch = sqrt(num)
+		for prime in primes:
+			# Passed the sqrt mark
+			if prime > maxsearch:
+				primes.append(num)
+				yield num
+				num += 1
+				break
+			# Not prime
+			if num//prime == num/prime:
+				num += 1
+				break
 
 def primesqrtodd(n):
-  primes = [2]
-  yield 2
-  num = 3
-  while num <= n:
-    #Remove int for visual
-    maxsearch = sqrt(num)
-    for prime in primes:
-      # Passed the sqrt mark
-      if prime > maxsearch:
-        primes.append(num)
-        yield num
-        num += 2
-        break
-      # Not prime
-      if num//prime == num/prime:
-        num += 1
-        break
+	primes = [2]
+	yield 2
+	num = 3
+	while num <= n:
+		#Remove int for visual
+		maxsearch = sqrt(num)
+		for prime in primes:
+			# Passed the sqrt mark
+			if prime > maxsearch:
+				primes.append(num)
+				yield num
+				num += 2
+				break
+			# Not prime
+			if num//prime == num/prime:
+				num += 1
+				break
 
 def primesqrtmod(n):
-  primes = [2]
-  num = 2
-  while num <= n:
-    #Remove int for visual
-    maxsearch = sqrt(num)
-    for prime in primes:
-      # Passed the sqrt mark
-      if prime > maxsearch:
-        primes.append(num)
-        yield num
-        num += 1
-        break
-      # Not prime
-      if not (num % prime):
-        num += 1
-        break
-    else:
-      print("hi")
-      
+	primes = [2]
+	num = 2
+	while num <= n:
+		#Remove int for visual
+		maxsearch = sqrt(num)
+		for prime in primes:
+			# Passed the sqrt mark
+			if prime > maxsearch:
+				primes.append(num)
+				yield num
+				num += 1
+				break
+			# Not prime
+			if not (num % prime):
+				num += 1
+				break
+		else:
+			print("hi")
+			
 
 
 maxx = 100000
