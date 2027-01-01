@@ -30,17 +30,17 @@ def new_board():
 
 # [1,2,3][4,5,6][7,8,9]
 # Help figure out which third you are in
-bounds = {
-          0: (0, 3),
-          1: (0, 3),
-          2: (0, 3),
-          3: (3, 6),
-          4: (3, 6),
-          5: (3, 6),
-          6: (6, 9),
-          7: (6, 9),
-          8: (6, 9),
-          }
+# bounds = {
+#           0: (0, 3),
+#           1: (0, 3),
+#           2: (0, 3),
+#           3: (3, 6),
+#           4: (3, 6),
+#           5: (3, 6),
+#           6: (6, 9),
+#           7: (6, 9),
+#           8: (6, 9),
+#           }
 
 def bound(num):
     a = 3*(num//3)
@@ -56,12 +56,12 @@ def print_option(l):
     else:
         print("[.]", end=' ')
 
-coordinates = [(i,j) for i in range(9) for j in range(9)]
 
-find_empty_count = 0
+
 clear_count = 0
 issues = 0
 clear_all_count = 0
+
 class Board:
     def __init__(self, board: list[list[list[int]]], size: int, not_checked: list[tuple]):
         self.board = board
@@ -116,7 +116,7 @@ class Board:
         global clear_all_count; clear_all_count += 1
         row =    [self.board[x][i] for i in range(9)]
         col =    [self.board[i][y] for i in range(9)]
-        square = [self.board[i][j] for i in range(*bounds[x]) for j in range(*bounds[y])]
+        square = [self.board[i][j] for i in range(*bound(x)) for j in range(*bound(y))]
 
         self.not_checked.remove((x,y))
 
@@ -124,7 +124,6 @@ class Board:
         for seq_type in (row,col,square):
             save = set()
             for seq in seq_type:
-                global clear_count; clear_count+= 1
                 if len(seq) == 1:
                     singleton = seq[0]
                     if singleton in save:
@@ -277,6 +276,7 @@ start_board = [
   [x, x, 8, x, x, 9, x, x, x]
 ]
 
+coordinates = [(i,j) for i in range(9) for j in range(9)]
 original = Board(board=new_board(), size=9**3, not_checked=coordinates)  #New board
 
 for row, listt in enumerate(start_board):
@@ -291,8 +291,6 @@ print("Original Board")
 original.print_board_clean()
 #original.print_board_smol()
 print()
-#original.print_board()
-
 
   
 multi_count = 0
@@ -315,8 +313,6 @@ if test:
             print(f"\n{len(solulu)} Solutions")
             print(f"~ {multi_count/duration:.7} boards checked per second")
             print(f"~ {multi_count:,} boards checked total")
-            print(f"Find empty checks {find_empty_count:,}")
-            print(f"Clear checks {clear_count:,}")
             print(f"Clear_all calls: {clear_all_count:,}")
             print(f"Issues detected: {issues:,}")
             print("\n\n\n")
