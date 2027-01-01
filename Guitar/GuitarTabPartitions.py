@@ -7,16 +7,25 @@
 
 # Insertion and deletion in the middle of the tab
 # also with cursor
-# Keep or remove the # lines for break ?
+# Keep or remove the # lines for break ??
 
-#Ask if file name is good or keep it the way it is
-#change file writing to both pretty AND tab delim
+# Ask if file name is good or keep it the way it is
+# change file writing to both pretty AND tab delim
+# check if file name alrady exists
+# fix file locality
+
+# make sure preset tuning override and existing strings
+# add copying segments
+# check if translation is just not possible, have to octave down?
 
 """
 drop g 7
 y
 Test
 
+e standard 6
+y
+Force Fed
 
 """
 
@@ -24,7 +33,7 @@ notes = ['A#', 'C#', 'D#', 'F#', 'G#', 'A', 'B', 'C', 'D', 'E', 'F', 'G']
 conversion = {'A':0, 'A#':1, 'B':2, 'C':3, 'C#':4, 'D':5, 'D#':6, 'E':7, 'F':8, 'F#':9, 'G':10, 'G#':11}
 reverse_conv = {v:k for k,v in conversion.items()}
 
-# Checks if manual string notes like F#12x4 are valid inpu
+# Checks if manual string notes like F#12x4 are valid input
 def explicit_string(string:str):
     """
     Checks if manual string notes like F#12x4 are valid input \n
@@ -65,12 +74,12 @@ def print_options():
         'Then type the fret on the given string \n'
         'If you want to do multiple of the same note do (12x4) \n'
         "If you don't want to move between strings, you can also explicitly write the string (G12x4)\n \n"
-        '"Gap" if you want to make spaces between notes (gapx3) \n'
-        '"Undo" to remove the latest note (undox3) \n'
-        '"Break" to create segments in the tabs \n'
+        '"Gap"         if you want to make spaces between notes (gapx3) \n'
+        '"Undo"        to remove the latest note (undox3) \n'
+        '"Break"       to create segments in the tabs \n'
         '"Switch to n" to move to segment n \n'
-        '"Done" to stop the program and translate the tabs \n'
-        '"Option" if you would like to see these options again \n'
+        '"Done"        to stop the program and translate the tabs \n'
+        '"Option"      if you would like to see these options again \n'
         'Not case sensitve =D \n'
         )
 
@@ -134,7 +143,7 @@ def add_strings():
         inp = input('Add string: ').upper()
         if 'DROP' in inp or 'STANDARD' in inp:
             inp = inp.split()
-            print(inp)
+            #print(inp)
             if len(inp) != 3:
                 print("Invalid Tuning \n")
                 continue 
@@ -492,7 +501,7 @@ def cut_tab(strings: dict):
     returns True if strings were removed, False otherwise
     """
     print("cutting")
-    to_cut = {}
+    to_cut = set()
     list_strings = [k for k in strings.keys()]
 
     for string in list_strings:
