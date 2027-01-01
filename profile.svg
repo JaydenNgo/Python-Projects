@@ -1,0 +1,491 @@
+<?xml version="1.0" standalone="no"?><!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd"><svg version="1.1" width="1200" height="522" onload="init(evt)" viewBox="0 0 1200 522" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:fg="http://github.com/jonhoo/inferno"><!--Flame graph stack visualization. See https://github.com/brendangregg/FlameGraph for latest version, and http://www.brendangregg.com/flamegraphs.html for examples.--><!--NOTES: --><defs><linearGradient id="background" y1="0" y2="1" x1="0" x2="0"><stop stop-color="#eeeeee" offset="5%"/><stop stop-color="#eeeeb0" offset="95%"/></linearGradient></defs><style type="text/css">
+text { font-family:monospace; font-size:12px }
+#title { text-anchor:middle; font-size:17px; }
+#matched { text-anchor:end; }
+#search { text-anchor:end; opacity:0.1; cursor:pointer; }
+#search:hover, #search.show { opacity:1; }
+#subtitle { text-anchor:middle; font-color:rgb(160,160,160); }
+#unzoom { cursor:pointer; }
+#frames > *:hover { stroke:black; stroke-width:0.5; cursor:pointer; }
+.hide { display:none; }
+.parent { opacity:0.5; }
+</style><script type="text/ecmascript"><![CDATA[
+        var nametype = 'Function:';
+        var fontsize = 12;
+        var fontwidth = 0.59;
+        var xpad = 10;
+        var inverted = true;
+        var searchcolor = 'rgb(230,0,230)';
+        var fluiddrawing = true;
+        var truncate_text_right = false;
+    ]]><![CDATA["use strict";
+var details, searchbtn, unzoombtn, matchedtxt, svg, searching, frames, known_font_width;
+function init(evt) {
+    details = document.getElementById("details").firstChild;
+    searchbtn = document.getElementById("search");
+    unzoombtn = document.getElementById("unzoom");
+    matchedtxt = document.getElementById("matched");
+    svg = document.getElementsByTagName("svg")[0];
+    frames = document.getElementById("frames");
+    known_font_width = get_monospace_width(frames);
+    total_samples = parseInt(frames.attributes.total_samples.value);
+    searching = 0;
+
+    // Use GET parameters to restore a flamegraph's state.
+    var restore_state = function() {
+        var params = get_params();
+        if (params.x && params.y)
+            zoom(find_group(document.querySelector('[*|x="' + params.x + '"][y="' + params.y + '"]')));
+        if (params.s)
+            search(params.s);
+    };
+
+    if (fluiddrawing) {
+        // Make width dynamic so the SVG fits its parent's width.
+        svg.removeAttribute("width");
+        // Edge requires us to have a viewBox that gets updated with size changes.
+        var isEdge = /Edge\/\d./i.test(navigator.userAgent);
+        if (!isEdge) {
+            svg.removeAttribute("viewBox");
+        }
+        var update_for_width_change = function() {
+            if (isEdge) {
+                svg.attributes.viewBox.value = "0 0 " + svg.width.baseVal.value + " " + svg.height.baseVal.value;
+            }
+
+            // Keep consistent padding on left and right of frames container.
+            frames.attributes.width.value = svg.width.baseVal.value - xpad * 2;
+
+            // Text truncation needs to be adjusted for the current width.
+            update_text_for_elements(frames.children);
+
+            // Keep search elements at a fixed distance from right edge.
+            var svgWidth = svg.width.baseVal.value;
+            searchbtn.attributes.x.value = svgWidth - xpad;
+            matchedtxt.attributes.x.value = svgWidth - xpad;
+        };
+        window.addEventListener('resize', function() {
+            update_for_width_change();
+        });
+        // This needs to be done asynchronously for Safari to work.
+        setTimeout(function() {
+            unzoom();
+            update_for_width_change();
+            restore_state();
+        }, 0);
+    } else {
+        restore_state();
+    }
+}
+// event listeners
+window.addEventListener("click", function(e) {
+    var target = find_group(e.target);
+    if (target) {
+        if (target.nodeName == "a") {
+            if (e.ctrlKey === false) return;
+            e.preventDefault();
+        }
+        if (target.classList.contains("parent")) unzoom();
+        zoom(target);
+
+        // set parameters for zoom state
+        var el = target.querySelector("rect");
+        if (el && el.attributes && el.attributes.y && el.attributes["fg:x"]) {
+            var params = get_params()
+            params.x = el.attributes["fg:x"].value;
+            params.y = el.attributes.y.value;
+            history.replaceState(null, null, parse_params(params));
+        }
+    }
+    else if (e.target.id == "unzoom") {
+        unzoom();
+
+        // remove zoom state
+        var params = get_params();
+        if (params.x) delete params.x;
+        if (params.y) delete params.y;
+        history.replaceState(null, null, parse_params(params));
+    }
+    else if (e.target.id == "search") search_prompt();
+}, false)
+// mouse-over for info
+// show
+window.addEventListener("mouseover", function(e) {
+    var target = find_group(e.target);
+    if (target) details.nodeValue = nametype + " " + g_to_text(target);
+}, false)
+// clear
+window.addEventListener("mouseout", function(e) {
+    var target = find_group(e.target);
+    if (target) details.nodeValue = ' ';
+}, false)
+// ctrl-F for search
+window.addEventListener("keydown",function (e) {
+    if (e.keyCode === 114 || (e.ctrlKey && e.keyCode === 70)) {
+        e.preventDefault();
+        search_prompt();
+    }
+}, false)
+// functions
+function get_params() {
+    var params = {};
+    var paramsarr = window.location.search.substr(1).split('&');
+    for (var i = 0; i < paramsarr.length; ++i) {
+        var tmp = paramsarr[i].split("=");
+        if (!tmp[0] || !tmp[1]) continue;
+        params[tmp[0]]  = decodeURIComponent(tmp[1]);
+    }
+    return params;
+}
+function parse_params(params) {
+    var uri = "?";
+    for (var key in params) {
+        uri += key + '=' + encodeURIComponent(params[key]) + '&';
+    }
+    if (uri.slice(-1) == "&")
+        uri = uri.substring(0, uri.length - 1);
+    if (uri == '?')
+        uri = window.location.href.split('?')[0];
+    return uri;
+}
+function find_child(node, selector) {
+    var children = node.querySelectorAll(selector);
+    if (children.length) return children[0];
+    return;
+}
+function find_group(node) {
+    var parent = node.parentElement;
+    if (!parent) return;
+    if (parent.id == "frames") return node;
+    return find_group(parent);
+}
+function orig_save(e, attr, val) {
+    if (e.attributes["fg:orig_" + attr] != undefined) return;
+    if (e.attributes[attr] == undefined) return;
+    if (val == undefined) val = e.attributes[attr].value;
+    e.setAttribute("fg:orig_" + attr, val);
+}
+function orig_load(e, attr) {
+    if (e.attributes["fg:orig_"+attr] == undefined) return;
+    e.attributes[attr].value = e.attributes["fg:orig_" + attr].value;
+    e.removeAttribute("fg:orig_" + attr);
+}
+function g_to_text(e) {
+    var text = find_child(e, "title").firstChild.nodeValue;
+    return (text)
+}
+function g_to_func(e) {
+    var func = g_to_text(e);
+    // if there's any manipulation we want to do to the function
+    // name before it's searched, do it here before returning.
+    return (func);
+}
+function get_monospace_width(frames) {
+    // Given the id="frames" element, return the width of text characters if
+    // this is a monospace font, otherwise return 0.
+    text = find_child(frames.children[0], "text");
+    originalContent = text.textContent;
+    text.textContent = "!";
+    bangWidth = text.getComputedTextLength();
+    text.textContent = "W";
+    wWidth = text.getComputedTextLength();
+    text.textContent = originalContent;
+    if (bangWidth === wWidth) {
+        return bangWidth;
+    } else {
+        return 0;
+    }
+}
+function update_text_for_elements(elements) {
+    // In order to render quickly in the browser, you want to do one pass of
+    // reading attributes, and one pass of mutating attributes. See
+    // https://web.dev/avoid-large-complex-layouts-and-layout-thrashing/ for details.
+
+    // Fall back to inefficient calculation, if we're variable-width font.
+    // TODO This should be optimized somehow too.
+    if (known_font_width === 0) {
+        for (var i = 0; i < elements.length; i++) {
+            update_text(elements[i]);
+        }
+        return;
+    }
+
+    var textElemNewAttributes = [];
+    for (var i = 0; i < elements.length; i++) {
+        var e = elements[i];
+        var r = find_child(e, "rect");
+        var t = find_child(e, "text");
+        var w = parseFloat(r.attributes.width.value) * frames.attributes.width.value / 100 - 3;
+        var txt = find_child(e, "title").textContent.replace(/\([^(]*\)$/,"");
+        var newX = format_percent((parseFloat(r.attributes.x.value) + (100 * 3 / frames.attributes.width.value)));
+
+        // Smaller than this size won't fit anything
+        if (w < 2 * known_font_width) {
+            textElemNewAttributes.push([newX, ""]);
+            continue;
+        }
+
+        // Fit in full text width
+        if (txt.length * known_font_width < w) {
+            textElemNewAttributes.push([newX, txt]);
+            continue;
+        }
+
+        var substringLength = Math.floor(w / known_font_width) - 2;
+        if (truncate_text_right) {
+            // Truncate the right side of the text.
+            textElemNewAttributes.push([newX, txt.substring(0, substringLength) + ".."]);
+            continue;
+        } else {
+            // Truncate the left side of the text.
+            textElemNewAttributes.push([newX, ".." + txt.substring(txt.length - substringLength, txt.length)]);
+            continue;
+        }
+    }
+
+    console.assert(textElemNewAttributes.length === elements.length, "Resize failed, please file a bug at https://github.com/jonhoo/inferno/");
+
+    // Now that we know new textContent, set it all in one go so we don't refresh a bazillion times.
+    for (var i = 0; i < elements.length; i++) {
+        var e = elements[i];
+        var values = textElemNewAttributes[i];
+        var t = find_child(e, "text");
+        t.attributes.x.value = values[0];
+        t.textContent = values[1];
+    }
+}
+
+function update_text(e) {
+    var r = find_child(e, "rect");
+    var t = find_child(e, "text");
+    var w = parseFloat(r.attributes.width.value) * frames.attributes.width.value / 100 - 3;
+    var txt = find_child(e, "title").textContent.replace(/\([^(]*\)$/,"");
+    t.attributes.x.value = format_percent((parseFloat(r.attributes.x.value) + (100 * 3 / frames.attributes.width.value)));
+
+    // Smaller than this size won't fit anything
+    if (w < 2 * fontsize * fontwidth) {
+        t.textContent = "";
+        return;
+    }
+    t.textContent = txt;
+    // Fit in full text width
+    if (t.getComputedTextLength() < w)
+        return;
+    if (truncate_text_right) {
+        // Truncate the right side of the text.
+        for (var x = txt.length - 2; x > 0; x--) {
+            if (t.getSubStringLength(0, x + 2) <= w) {
+                t.textContent = txt.substring(0, x) + "..";
+                return;
+            }
+        }
+    } else {
+        // Truncate the left side of the text.
+        for (var x = 2; x < txt.length; x++) {
+            if (t.getSubStringLength(x - 2, txt.length) <= w) {
+                t.textContent = ".." + txt.substring(x, txt.length);
+                return;
+            }
+        }
+    }
+    t.textContent = "";
+}
+// zoom
+function zoom_reset(e) {
+    if (e.tagName == "rect") {
+        e.attributes.x.value = format_percent(100 * parseInt(e.attributes["fg:x"].value) / total_samples);
+        e.attributes.width.value = format_percent(100 * parseInt(e.attributes["fg:w"].value) / total_samples);
+    }
+    if (e.childNodes == undefined) return;
+    for(var i = 0, c = e.childNodes; i < c.length; i++) {
+        zoom_reset(c[i]);
+    }
+}
+function zoom_child(e, x, zoomed_width_samples) {
+    if (e.tagName == "text") {
+        var parent_x = parseFloat(find_child(e.parentNode, "rect[x]").attributes.x.value);
+        e.attributes.x.value = format_percent(parent_x + (100 * 3 / frames.attributes.width.value));
+    } else if (e.tagName == "rect") {
+        e.attributes.x.value = format_percent(100 * (parseInt(e.attributes["fg:x"].value) - x) / zoomed_width_samples);
+        e.attributes.width.value = format_percent(100 * parseInt(e.attributes["fg:w"].value) / zoomed_width_samples);
+    }
+    if (e.childNodes == undefined) return;
+    for(var i = 0, c = e.childNodes; i < c.length; i++) {
+        zoom_child(c[i], x, zoomed_width_samples);
+    }
+}
+function zoom_parent(e) {
+    if (e.attributes) {
+        if (e.attributes.x != undefined) {
+            e.attributes.x.value = "0.0%";
+        }
+        if (e.attributes.width != undefined) {
+            e.attributes.width.value = "100.0%";
+        }
+    }
+    if (e.childNodes == undefined) return;
+    for(var i = 0, c = e.childNodes; i < c.length; i++) {
+        zoom_parent(c[i]);
+    }
+}
+function zoom(node) {
+    var attr = find_child(node, "rect").attributes;
+    var width = parseInt(attr["fg:w"].value);
+    var xmin = parseInt(attr["fg:x"].value);
+    var xmax = xmin + width;
+    var ymin = parseFloat(attr.y.value);
+    unzoombtn.classList.remove("hide");
+    var el = frames.children;
+    var to_update_text = [];
+    for (var i = 0; i < el.length; i++) {
+        var e = el[i];
+        var a = find_child(e, "rect").attributes;
+        var ex = parseInt(a["fg:x"].value);
+        var ew = parseInt(a["fg:w"].value);
+        // Is it an ancestor
+        if (!inverted) {
+            var upstack = parseFloat(a.y.value) > ymin;
+        } else {
+            var upstack = parseFloat(a.y.value) < ymin;
+        }
+        if (upstack) {
+            // Direct ancestor
+            if (ex <= xmin && (ex+ew) >= xmax) {
+                e.classList.add("parent");
+                zoom_parent(e);
+                to_update_text.push(e);
+            }
+            // not in current path
+            else
+                e.classList.add("hide");
+        }
+        // Children maybe
+        else {
+            // no common path
+            if (ex < xmin || ex >= xmax) {
+                e.classList.add("hide");
+            }
+            else {
+                zoom_child(e, xmin, width);
+                to_update_text.push(e);
+            }
+        }
+    }
+    update_text_for_elements(to_update_text);
+}
+function unzoom() {
+    unzoombtn.classList.add("hide");
+    var el = frames.children;
+    for(var i = 0; i < el.length; i++) {
+        el[i].classList.remove("parent");
+        el[i].classList.remove("hide");
+        zoom_reset(el[i]);
+    }
+    update_text_for_elements(el);
+}
+// search
+function reset_search() {
+    var el = document.querySelectorAll("#frames rect");
+    for (var i = 0; i < el.length; i++) {
+        orig_load(el[i], "fill")
+    }
+    var params = get_params();
+    delete params.s;
+    history.replaceState(null, null, parse_params(params));
+}
+function search_prompt() {
+    if (!searching) {
+        var term = prompt("Enter a search term (regexp " +
+            "allowed, eg: ^ext4_)", "");
+        if (term != null) {
+            search(term)
+        }
+    } else {
+        reset_search();
+        searching = 0;
+        searchbtn.classList.remove("show");
+        searchbtn.firstChild.nodeValue = "Search"
+        matchedtxt.classList.add("hide");
+        matchedtxt.firstChild.nodeValue = ""
+    }
+}
+function search(term) {
+    var re = new RegExp(term);
+    var el = frames.children;
+    var matches = new Object();
+    var maxwidth = 0;
+    for (var i = 0; i < el.length; i++) {
+        var e = el[i];
+        // Skip over frames which are either not visible, or below the zoomed-to frame
+        if (e.classList.contains("hide") || e.classList.contains("parent")) {
+            continue;
+        }
+        var func = g_to_func(e);
+        var rect = find_child(e, "rect");
+        if (func == null || rect == null)
+            continue;
+        // Save max width. Only works as we have a root frame
+        var w = parseInt(rect.attributes["fg:w"].value);
+        if (w > maxwidth)
+            maxwidth = w;
+        if (func.match(re)) {
+            // highlight
+            var x = parseInt(rect.attributes["fg:x"].value);
+            orig_save(rect, "fill");
+            rect.attributes.fill.value = searchcolor;
+            // remember matches
+            if (matches[x] == undefined) {
+                matches[x] = w;
+            } else {
+                if (w > matches[x]) {
+                    // overwrite with parent
+                    matches[x] = w;
+                }
+            }
+            searching = 1;
+        }
+    }
+    if (!searching)
+        return;
+    var params = get_params();
+    params.s = term;
+    history.replaceState(null, null, parse_params(params));
+
+    searchbtn.classList.add("show");
+    searchbtn.firstChild.nodeValue = "Reset Search";
+    // calculate percent matched, excluding vertical overlap
+    var count = 0;
+    var lastx = -1;
+    var lastw = 0;
+    var keys = Array();
+    for (k in matches) {
+        if (matches.hasOwnProperty(k))
+            keys.push(k);
+    }
+    // sort the matched frames by their x location
+    // ascending, then width descending
+    keys.sort(function(a, b){
+        return a - b;
+    });
+    // Step through frames saving only the biggest bottom-up frames
+    // thanks to the sort order. This relies on the tree property
+    // where children are always smaller than their parents.
+    for (var k in keys) {
+        var x = parseInt(keys[k]);
+        var w = matches[keys[k]];
+        if (x >= lastx + lastw) {
+            count += w;
+            lastx = x;
+            lastw = w;
+        }
+    }
+    // display matched percent
+    matchedtxt.classList.remove("hide");
+    var pct = 100 * count / maxwidth;
+    if (pct != 100) pct = pct.toFixed(1);
+    matchedtxt.firstChild.nodeValue = "Matched: " + pct + "%";
+}
+function format_percent(n) {
+    return n.toFixed(4) + "%";
+}
+]]></script><rect x="0" y="0" width="100%" height="522" fill="url(#background)"/><text id="title" fill="rgb(0,0,0)" x="50.0000%" y="24.00">py-spy record -o profile.svg -- python Sudoku/Sudoku_coordinates.py</text><text id="details" fill="rgb(0,0,0)" x="10" y="40.00"> </text><text id="unzoom" class="hide" fill="rgb(0,0,0)" x="10" y="24.00">Reset Zoom</text><text id="search" fill="rgb(0,0,0)" x="1190" y="24.00">Search</text><text id="matched" fill="rgb(0,0,0)" x="1190" y="511.00"> </text><svg id="frames" x="10" width="1180" total_samples="1212"><g><title>Board.multiscan (Sudoku_coordinates.py:155) (2 samples, 0.17%)</title><rect x="0.4950%" y="228" width="0.1650%" height="15" fill="rgb(227,0,7)" fg:x="6" fg:w="2"/><text x="0.7450%" y="238.50"></text></g><g><title>Board.multiscan (Sudoku_coordinates.py:151) (9 samples, 0.74%)</title><rect x="0.7426%" y="244" width="0.7426%" height="15" fill="rgb(217,0,24)" fg:x="9" fg:w="9"/><text x="0.9926%" y="254.50"></text></g><g><title>Board.deep_clone (Sudoku_coordinates.py:91) (5 samples, 0.41%)</title><rect x="1.0726%" y="260" width="0.4125%" height="15" fill="rgb(221,193,54)" fg:x="13" fg:w="5"/><text x="1.3226%" y="270.50"></text></g><g><title>clone (Sudoku_coordinates.py:38) (5 samples, 0.41%)</title><rect x="1.0726%" y="276" width="0.4125%" height="15" fill="rgb(248,212,6)" fg:x="13" fg:w="5"/><text x="1.3226%" y="286.50"></text></g><g><title>Board.multiscan (Sudoku_coordinates.py:155) (2 samples, 0.17%)</title><rect x="1.5677%" y="244" width="0.1650%" height="15" fill="rgb(208,68,35)" fg:x="19" fg:w="2"/><text x="1.8177%" y="254.50"></text></g><g><title>Board.multiscan (Sudoku_coordinates.py:151) (3 samples, 0.25%)</title><rect x="1.9802%" y="260" width="0.2475%" height="15" fill="rgb(232,128,0)" fg:x="24" fg:w="3"/><text x="2.2302%" y="270.50"></text></g><g><title>Board.deep_clone (Sudoku_coordinates.py:91) (3 samples, 0.25%)</title><rect x="1.9802%" y="276" width="0.2475%" height="15" fill="rgb(207,160,47)" fg:x="24" fg:w="3"/><text x="2.2302%" y="286.50"></text></g><g><title>clone (Sudoku_coordinates.py:38) (3 samples, 0.25%)</title><rect x="1.9802%" y="292" width="0.2475%" height="15" fill="rgb(228,23,34)" fg:x="24" fg:w="3"/><text x="2.2302%" y="302.50"></text></g><g><title>Board.multiscan (Sudoku_coordinates.py:153) (2 samples, 0.17%)</title><rect x="2.2277%" y="260" width="0.1650%" height="15" fill="rgb(218,30,26)" fg:x="27" fg:w="2"/><text x="2.4777%" y="270.50"></text></g><g><title>Board.insert (Sudoku_coordinates.py:97) (2 samples, 0.17%)</title><rect x="2.2277%" y="276" width="0.1650%" height="15" fill="rgb(220,122,19)" fg:x="27" fg:w="2"/><text x="2.4777%" y="286.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:113) (2 samples, 0.17%)</title><rect x="2.2277%" y="292" width="0.1650%" height="15" fill="rgb(250,228,42)" fg:x="27" fg:w="2"/><text x="2.4777%" y="302.50"></text></g><g><title>Board.multiscan (Sudoku_coordinates.py:155) (4 samples, 0.33%)</title><rect x="2.3927%" y="260" width="0.3300%" height="15" fill="rgb(240,193,28)" fg:x="29" fg:w="4"/><text x="2.6427%" y="270.50"></text></g><g><title>Board.scan (Sudoku_coordinates.py:136) (4 samples, 0.33%)</title><rect x="2.3927%" y="276" width="0.3300%" height="15" fill="rgb(216,20,37)" fg:x="29" fg:w="4"/><text x="2.6427%" y="286.50"></text></g><g><title>Board.multiscan (Sudoku_coordinates.py:151) (7 samples, 0.58%)</title><rect x="2.8053%" y="276" width="0.5776%" height="15" fill="rgb(206,188,39)" fg:x="34" fg:w="7"/><text x="3.0553%" y="286.50"></text></g><g><title>Board.deep_clone (Sudoku_coordinates.py:91) (7 samples, 0.58%)</title><rect x="2.8053%" y="292" width="0.5776%" height="15" fill="rgb(217,207,13)" fg:x="34" fg:w="7"/><text x="3.0553%" y="302.50"></text></g><g><title>clone (Sudoku_coordinates.py:38) (6 samples, 0.50%)</title><rect x="2.8878%" y="308" width="0.4950%" height="15" fill="rgb(231,73,38)" fg:x="35" fg:w="6"/><text x="3.1378%" y="318.50"></text></g><g><title>Board.multiscan (Sudoku_coordinates.py:153) (3 samples, 0.25%)</title><rect x="3.3828%" y="276" width="0.2475%" height="15" fill="rgb(225,20,46)" fg:x="41" fg:w="3"/><text x="3.6328%" y="286.50"></text></g><g><title>Board.insert (Sudoku_coordinates.py:97) (2 samples, 0.17%)</title><rect x="3.4653%" y="292" width="0.1650%" height="15" fill="rgb(210,31,41)" fg:x="42" fg:w="2"/><text x="3.7153%" y="302.50"></text></g><g><title>Board.scan (Sudoku_coordinates.py:135) (4 samples, 0.33%)</title><rect x="3.7954%" y="292" width="0.3300%" height="15" fill="rgb(221,200,47)" fg:x="46" fg:w="4"/><text x="4.0454%" y="302.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:111) (2 samples, 0.17%)</title><rect x="4.2904%" y="308" width="0.1650%" height="15" fill="rgb(226,26,5)" fg:x="52" fg:w="2"/><text x="4.5404%" y="318.50"></text></g><g><title>Board.multiscan (Sudoku_coordinates.py:155) (12 samples, 0.99%)</title><rect x="3.6304%" y="276" width="0.9901%" height="15" fill="rgb(249,33,26)" fg:x="44" fg:w="12"/><text x="3.8804%" y="286.50"></text></g><g><title>Board.scan (Sudoku_coordinates.py:136) (6 samples, 0.50%)</title><rect x="4.1254%" y="292" width="0.4950%" height="15" fill="rgb(235,183,28)" fg:x="50" fg:w="6"/><text x="4.3754%" y="302.50"></text></g><g><title>Board.multiscan (Sudoku_coordinates.py:151) (18 samples, 1.49%)</title><rect x="4.8680%" y="292" width="1.4851%" height="15" fill="rgb(221,5,38)" fg:x="59" fg:w="18"/><text x="5.1180%" y="302.50"></text></g><g><title>Board.deep_clone (Sudoku_coordinates.py:91) (16 samples, 1.32%)</title><rect x="5.0330%" y="308" width="1.3201%" height="15" fill="rgb(247,18,42)" fg:x="61" fg:w="16"/><text x="5.2830%" y="318.50"></text></g><g><title>clone (Sudoku_coordinates.py:38) (13 samples, 1.07%)</title><rect x="5.2805%" y="324" width="1.0726%" height="15" fill="rgb(241,131,45)" fg:x="64" fg:w="13"/><text x="5.5305%" y="334.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:104) (2 samples, 0.17%)</title><rect x="6.4356%" y="324" width="0.1650%" height="15" fill="rgb(249,31,29)" fg:x="78" fg:w="2"/><text x="6.6856%" y="334.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:114) (3 samples, 0.25%)</title><rect x="6.7657%" y="324" width="0.2475%" height="15" fill="rgb(225,111,53)" fg:x="82" fg:w="3"/><text x="7.0157%" y="334.50"></text></g><g><title>Board.multiscan (Sudoku_coordinates.py:153) (10 samples, 0.83%)</title><rect x="6.3531%" y="292" width="0.8251%" height="15" fill="rgb(238,160,17)" fg:x="77" fg:w="10"/><text x="6.6031%" y="302.50"></text></g><g><title>Board.insert (Sudoku_coordinates.py:97) (10 samples, 0.83%)</title><rect x="6.3531%" y="308" width="0.8251%" height="15" fill="rgb(214,148,48)" fg:x="77" fg:w="10"/><text x="6.6031%" y="318.50"></text></g><g><title>Board.scan (Sudoku_coordinates.py:134) (4 samples, 0.33%)</title><rect x="7.1782%" y="308" width="0.3300%" height="15" fill="rgb(232,36,49)" fg:x="87" fg:w="4"/><text x="7.4282%" y="318.50"></text></g><g><title>Board.scan (Sudoku_coordinates.py:135) (2 samples, 0.17%)</title><rect x="7.5083%" y="308" width="0.1650%" height="15" fill="rgb(209,103,24)" fg:x="91" fg:w="2"/><text x="7.7583%" y="318.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:103) (3 samples, 0.25%)</title><rect x="7.7558%" y="324" width="0.2475%" height="15" fill="rgb(229,88,8)" fg:x="94" fg:w="3"/><text x="8.0058%" y="334.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:111) (3 samples, 0.25%)</title><rect x="8.2508%" y="324" width="0.2475%" height="15" fill="rgb(213,181,19)" fg:x="100" fg:w="3"/><text x="8.5008%" y="334.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:113) (3 samples, 0.25%)</title><rect x="8.5809%" y="324" width="0.2475%" height="15" fill="rgb(254,191,54)" fg:x="104" fg:w="3"/><text x="8.8309%" y="334.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:114) (5 samples, 0.41%)</title><rect x="8.8284%" y="324" width="0.4125%" height="15" fill="rgb(241,83,37)" fg:x="107" fg:w="5"/><text x="9.0784%" y="334.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:119) (2 samples, 0.17%)</title><rect x="9.4059%" y="324" width="0.1650%" height="15" fill="rgb(233,36,39)" fg:x="114" fg:w="2"/><text x="9.6559%" y="334.50"></text></g><g><title>Board.scan (Sudoku_coordinates.py:136) (25 samples, 2.06%)</title><rect x="7.6733%" y="308" width="2.0627%" height="15" fill="rgb(226,3,54)" fg:x="93" fg:w="25"/><text x="7.9233%" y="318.50">B..</text></g><g><title>Board.multiscan (Sudoku_coordinates.py:155) (32 samples, 2.64%)</title><rect x="7.1782%" y="292" width="2.6403%" height="15" fill="rgb(245,192,40)" fg:x="87" fg:w="32"/><text x="7.4282%" y="302.50">Bo..</text></g><g><title>Board.multiscan (Sudoku_coordinates.py:151) (10 samples, 0.83%)</title><rect x="9.9835%" y="308" width="0.8251%" height="15" fill="rgb(238,167,29)" fg:x="121" fg:w="10"/><text x="10.2335%" y="318.50"></text></g><g><title>Board.deep_clone (Sudoku_coordinates.py:91) (8 samples, 0.66%)</title><rect x="10.1485%" y="324" width="0.6601%" height="15" fill="rgb(232,182,51)" fg:x="123" fg:w="8"/><text x="10.3985%" y="334.50"></text></g><g><title>clone (Sudoku_coordinates.py:38) (8 samples, 0.66%)</title><rect x="10.1485%" y="340" width="0.6601%" height="15" fill="rgb(231,60,39)" fg:x="123" fg:w="8"/><text x="10.3985%" y="350.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:103) (2 samples, 0.17%)</title><rect x="10.8911%" y="340" width="0.1650%" height="15" fill="rgb(208,69,12)" fg:x="132" fg:w="2"/><text x="11.1411%" y="350.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:113) (3 samples, 0.25%)</title><rect x="11.3036%" y="340" width="0.2475%" height="15" fill="rgb(235,93,37)" fg:x="137" fg:w="3"/><text x="11.5536%" y="350.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:114) (6 samples, 0.50%)</title><rect x="11.5512%" y="340" width="0.4950%" height="15" fill="rgb(213,116,39)" fg:x="140" fg:w="6"/><text x="11.8012%" y="350.50"></text></g><g><title>Board.multiscan (Sudoku_coordinates.py:153) (18 samples, 1.49%)</title><rect x="10.8086%" y="308" width="1.4851%" height="15" fill="rgb(222,207,29)" fg:x="131" fg:w="18"/><text x="11.0586%" y="318.50"></text></g><g><title>Board.insert (Sudoku_coordinates.py:97) (18 samples, 1.49%)</title><rect x="10.8086%" y="324" width="1.4851%" height="15" fill="rgb(206,96,30)" fg:x="131" fg:w="18"/><text x="11.0586%" y="334.50"></text></g><g><title>Board.scan (Sudoku_coordinates.py:135) (4 samples, 0.33%)</title><rect x="12.2937%" y="324" width="0.3300%" height="15" fill="rgb(218,138,4)" fg:x="149" fg:w="4"/><text x="12.5437%" y="334.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:103) (3 samples, 0.25%)</title><rect x="12.6238%" y="340" width="0.2475%" height="15" fill="rgb(250,191,14)" fg:x="153" fg:w="3"/><text x="12.8738%" y="350.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:105) (3 samples, 0.25%)</title><rect x="12.9538%" y="340" width="0.2475%" height="15" fill="rgb(239,60,40)" fg:x="157" fg:w="3"/><text x="13.2038%" y="350.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:107) (4 samples, 0.33%)</title><rect x="13.2013%" y="340" width="0.3300%" height="15" fill="rgb(206,27,48)" fg:x="160" fg:w="4"/><text x="13.4513%" y="350.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:111) (2 samples, 0.17%)</title><rect x="13.5314%" y="340" width="0.1650%" height="15" fill="rgb(225,35,8)" fg:x="164" fg:w="2"/><text x="13.7814%" y="350.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:113) (8 samples, 0.66%)</title><rect x="13.7789%" y="340" width="0.6601%" height="15" fill="rgb(250,213,24)" fg:x="167" fg:w="8"/><text x="14.0289%" y="350.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:114) (5 samples, 0.41%)</title><rect x="14.4389%" y="340" width="0.4125%" height="15" fill="rgb(247,123,22)" fg:x="175" fg:w="5"/><text x="14.6889%" y="350.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:115) (3 samples, 0.25%)</title><rect x="14.8515%" y="340" width="0.2475%" height="15" fill="rgb(231,138,38)" fg:x="180" fg:w="3"/><text x="15.1015%" y="350.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:119) (6 samples, 0.50%)</title><rect x="15.1815%" y="340" width="0.4950%" height="15" fill="rgb(231,145,46)" fg:x="184" fg:w="6"/><text x="15.4315%" y="350.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:121) (4 samples, 0.33%)</title><rect x="15.6766%" y="340" width="0.3300%" height="15" fill="rgb(251,118,11)" fg:x="190" fg:w="4"/><text x="15.9266%" y="350.50"></text></g><g><title>Board.multiscan (Sudoku_coordinates.py:155) (48 samples, 3.96%)</title><rect x="12.2937%" y="308" width="3.9604%" height="15" fill="rgb(217,147,25)" fg:x="149" fg:w="48"/><text x="12.5437%" y="318.50">Boar..</text></g><g><title>Board.scan (Sudoku_coordinates.py:136) (44 samples, 3.63%)</title><rect x="12.6238%" y="324" width="3.6304%" height="15" fill="rgb(247,81,37)" fg:x="153" fg:w="44"/><text x="12.8738%" y="334.50">Boar..</text></g><g><title>Board.clear_all (Sudoku_coordinates.py:123) (2 samples, 0.17%)</title><rect x="16.0891%" y="340" width="0.1650%" height="15" fill="rgb(209,12,38)" fg:x="195" fg:w="2"/><text x="16.3391%" y="350.50"></text></g><g><title>Board.multiscan (Sudoku_coordinates.py:151) (21 samples, 1.73%)</title><rect x="16.5017%" y="324" width="1.7327%" height="15" fill="rgb(227,1,9)" fg:x="200" fg:w="21"/><text x="16.7517%" y="334.50"></text></g><g><title>Board.deep_clone (Sudoku_coordinates.py:91) (16 samples, 1.32%)</title><rect x="16.9142%" y="340" width="1.3201%" height="15" fill="rgb(248,47,43)" fg:x="205" fg:w="16"/><text x="17.1642%" y="350.50"></text></g><g><title>clone (Sudoku_coordinates.py:38) (14 samples, 1.16%)</title><rect x="17.0792%" y="356" width="1.1551%" height="15" fill="rgb(221,10,30)" fg:x="207" fg:w="14"/><text x="17.3292%" y="366.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:103) (4 samples, 0.33%)</title><rect x="18.3168%" y="356" width="0.3300%" height="15" fill="rgb(210,229,1)" fg:x="222" fg:w="4"/><text x="18.5668%" y="366.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:105) (7 samples, 0.58%)</title><rect x="18.7294%" y="356" width="0.5776%" height="15" fill="rgb(222,148,37)" fg:x="227" fg:w="7"/><text x="18.9794%" y="366.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:112) (2 samples, 0.17%)</title><rect x="19.3894%" y="356" width="0.1650%" height="15" fill="rgb(234,67,33)" fg:x="235" fg:w="2"/><text x="19.6394%" y="366.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:113) (10 samples, 0.83%)</title><rect x="19.5545%" y="356" width="0.8251%" height="15" fill="rgb(247,98,35)" fg:x="237" fg:w="10"/><text x="19.8045%" y="366.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:114) (3 samples, 0.25%)</title><rect x="20.3795%" y="356" width="0.2475%" height="15" fill="rgb(247,138,52)" fg:x="247" fg:w="3"/><text x="20.6295%" y="366.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:116) (2 samples, 0.17%)</title><rect x="20.6271%" y="356" width="0.1650%" height="15" fill="rgb(213,79,30)" fg:x="250" fg:w="2"/><text x="20.8771%" y="366.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:119) (2 samples, 0.17%)</title><rect x="20.7921%" y="356" width="0.1650%" height="15" fill="rgb(246,177,23)" fg:x="252" fg:w="2"/><text x="21.0421%" y="366.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:121) (3 samples, 0.25%)</title><rect x="20.9571%" y="356" width="0.2475%" height="15" fill="rgb(230,62,27)" fg:x="254" fg:w="3"/><text x="21.2071%" y="366.50"></text></g><g><title>Board.multiscan (Sudoku_coordinates.py:153) (37 samples, 3.05%)</title><rect x="18.2343%" y="324" width="3.0528%" height="15" fill="rgb(216,154,8)" fg:x="221" fg:w="37"/><text x="18.4843%" y="334.50">Boa..</text></g><g><title>Board.insert (Sudoku_coordinates.py:97) (36 samples, 2.97%)</title><rect x="18.3168%" y="340" width="2.9703%" height="15" fill="rgb(244,35,45)" fg:x="222" fg:w="36"/><text x="18.5668%" y="350.50">Boa..</text></g><g><title>Board.scan (Sudoku_coordinates.py:134) (5 samples, 0.41%)</title><rect x="21.2871%" y="340" width="0.4125%" height="15" fill="rgb(251,115,12)" fg:x="258" fg:w="5"/><text x="21.5371%" y="350.50"></text></g><g><title>Board.scan (Sudoku_coordinates.py:135) (2 samples, 0.17%)</title><rect x="21.6997%" y="340" width="0.1650%" height="15" fill="rgb(240,54,50)" fg:x="263" fg:w="2"/><text x="21.9497%" y="350.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:103) (10 samples, 0.83%)</title><rect x="22.1947%" y="356" width="0.8251%" height="15" fill="rgb(233,84,52)" fg:x="269" fg:w="10"/><text x="22.4447%" y="366.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:104) (3 samples, 0.25%)</title><rect x="23.0198%" y="356" width="0.2475%" height="15" fill="rgb(207,117,47)" fg:x="279" fg:w="3"/><text x="23.2698%" y="366.50"></text></g><g><title>bound (Sudoku_coordinates.py:34) (4 samples, 0.33%)</title><rect x="24.3399%" y="372" width="0.3300%" height="15" fill="rgb(249,43,39)" fg:x="295" fg:w="4"/><text x="24.5899%" y="382.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:105) (18 samples, 1.49%)</title><rect x="23.2673%" y="356" width="1.4851%" height="15" fill="rgb(209,38,44)" fg:x="282" fg:w="18"/><text x="23.5173%" y="366.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:110) (2 samples, 0.17%)</title><rect x="24.8350%" y="356" width="0.1650%" height="15" fill="rgb(236,212,23)" fg:x="301" fg:w="2"/><text x="25.0850%" y="366.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:111) (10 samples, 0.83%)</title><rect x="25.0000%" y="356" width="0.8251%" height="15" fill="rgb(242,79,21)" fg:x="303" fg:w="10"/><text x="25.2500%" y="366.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:112) (4 samples, 0.33%)</title><rect x="25.8251%" y="356" width="0.3300%" height="15" fill="rgb(211,96,35)" fg:x="313" fg:w="4"/><text x="26.0751%" y="366.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:113) (23 samples, 1.90%)</title><rect x="26.1551%" y="356" width="1.8977%" height="15" fill="rgb(253,215,40)" fg:x="317" fg:w="23"/><text x="26.4051%" y="366.50">B..</text></g><g><title>Board.clear_all (Sudoku_coordinates.py:114) (15 samples, 1.24%)</title><rect x="28.0528%" y="356" width="1.2376%" height="15" fill="rgb(211,81,21)" fg:x="340" fg:w="15"/><text x="28.3028%" y="366.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:115) (4 samples, 0.33%)</title><rect x="29.2904%" y="356" width="0.3300%" height="15" fill="rgb(208,190,38)" fg:x="355" fg:w="4"/><text x="29.5404%" y="366.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:116) (4 samples, 0.33%)</title><rect x="29.6205%" y="356" width="0.3300%" height="15" fill="rgb(235,213,38)" fg:x="359" fg:w="4"/><text x="29.8705%" y="366.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:119) (9 samples, 0.74%)</title><rect x="29.9505%" y="356" width="0.7426%" height="15" fill="rgb(237,122,38)" fg:x="363" fg:w="9"/><text x="30.2005%" y="366.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:121) (4 samples, 0.33%)</title><rect x="30.6931%" y="356" width="0.3300%" height="15" fill="rgb(244,218,35)" fg:x="372" fg:w="4"/><text x="30.9431%" y="366.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:122) (3 samples, 0.25%)</title><rect x="31.0231%" y="356" width="0.2475%" height="15" fill="rgb(240,68,47)" fg:x="376" fg:w="3"/><text x="31.2731%" y="366.50"></text></g><g><title>Board.multiscan (Sudoku_coordinates.py:155) (125 samples, 10.31%)</title><rect x="21.2871%" y="324" width="10.3135%" height="15" fill="rgb(210,16,53)" fg:x="258" fg:w="125"/><text x="21.5371%" y="334.50">Board.multiscan..</text></g><g><title>Board.scan (Sudoku_coordinates.py:136) (118 samples, 9.74%)</title><rect x="21.8647%" y="340" width="9.7360%" height="15" fill="rgb(235,124,12)" fg:x="265" fg:w="118"/><text x="22.1147%" y="350.50">Board.scan (Su..</text></g><g><title>Board.clear_all (Sudoku_coordinates.py:123) (4 samples, 0.33%)</title><rect x="31.2706%" y="356" width="0.3300%" height="15" fill="rgb(224,169,11)" fg:x="379" fg:w="4"/><text x="31.5206%" y="366.50"></text></g><g><title>Board.multiscan (Sudoku_coordinates.py:151) (24 samples, 1.98%)</title><rect x="31.9307%" y="340" width="1.9802%" height="15" fill="rgb(250,166,2)" fg:x="387" fg:w="24"/><text x="32.1807%" y="350.50">B..</text></g><g><title>Board.deep_clone (Sudoku_coordinates.py:91) (17 samples, 1.40%)</title><rect x="32.5083%" y="356" width="1.4026%" height="15" fill="rgb(242,216,29)" fg:x="394" fg:w="17"/><text x="32.7583%" y="366.50"></text></g><g><title>clone (Sudoku_coordinates.py:38) (15 samples, 1.24%)</title><rect x="32.6733%" y="372" width="1.2376%" height="15" fill="rgb(230,116,27)" fg:x="396" fg:w="15"/><text x="32.9233%" y="382.50"></text></g><g><title>Board.insert (Sudoku_coordinates.py:95) (2 samples, 0.17%)</title><rect x="33.9109%" y="356" width="0.1650%" height="15" fill="rgb(228,99,48)" fg:x="411" fg:w="2"/><text x="34.1609%" y="366.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:103) (2 samples, 0.17%)</title><rect x="34.0759%" y="372" width="0.1650%" height="15" fill="rgb(253,11,6)" fg:x="413" fg:w="2"/><text x="34.3259%" y="382.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:104) (4 samples, 0.33%)</title><rect x="34.2409%" y="372" width="0.3300%" height="15" fill="rgb(247,143,39)" fg:x="415" fg:w="4"/><text x="34.4909%" y="382.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:105) (4 samples, 0.33%)</title><rect x="34.5710%" y="372" width="0.3300%" height="15" fill="rgb(236,97,10)" fg:x="419" fg:w="4"/><text x="34.8210%" y="382.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:110) (2 samples, 0.17%)</title><rect x="34.9010%" y="372" width="0.1650%" height="15" fill="rgb(233,208,19)" fg:x="423" fg:w="2"/><text x="35.1510%" y="382.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:111) (3 samples, 0.25%)</title><rect x="35.0660%" y="372" width="0.2475%" height="15" fill="rgb(216,164,2)" fg:x="425" fg:w="3"/><text x="35.3160%" y="382.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:112) (2 samples, 0.17%)</title><rect x="35.3135%" y="372" width="0.1650%" height="15" fill="rgb(220,129,5)" fg:x="428" fg:w="2"/><text x="35.5635%" y="382.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:113) (3 samples, 0.25%)</title><rect x="35.4785%" y="372" width="0.2475%" height="15" fill="rgb(242,17,10)" fg:x="430" fg:w="3"/><text x="35.7285%" y="382.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:114) (3 samples, 0.25%)</title><rect x="35.7261%" y="372" width="0.2475%" height="15" fill="rgb(242,107,0)" fg:x="433" fg:w="3"/><text x="35.9761%" y="382.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:121) (3 samples, 0.25%)</title><rect x="36.0561%" y="372" width="0.2475%" height="15" fill="rgb(251,28,31)" fg:x="437" fg:w="3"/><text x="36.3061%" y="382.50"></text></g><g><title>Board.multiscan (Sudoku_coordinates.py:153) (32 samples, 2.64%)</title><rect x="33.9109%" y="340" width="2.6403%" height="15" fill="rgb(233,223,10)" fg:x="411" fg:w="32"/><text x="34.1609%" y="350.50">Bo..</text></g><g><title>Board.insert (Sudoku_coordinates.py:97) (30 samples, 2.48%)</title><rect x="34.0759%" y="356" width="2.4752%" height="15" fill="rgb(215,21,27)" fg:x="413" fg:w="30"/><text x="34.3259%" y="366.50">Bo..</text></g><g><title>Board.clear_all (Sudoku_coordinates.py:123) (2 samples, 0.17%)</title><rect x="36.3861%" y="372" width="0.1650%" height="15" fill="rgb(232,23,21)" fg:x="441" fg:w="2"/><text x="36.6361%" y="382.50"></text></g><g><title>Board.scan (Sudoku_coordinates.py:134) (6 samples, 0.50%)</title><rect x="36.5512%" y="356" width="0.4950%" height="15" fill="rgb(244,5,23)" fg:x="443" fg:w="6"/><text x="36.8012%" y="366.50"></text></g><g><title>Board.scan (Sudoku_coordinates.py:135) (5 samples, 0.41%)</title><rect x="37.0462%" y="356" width="0.4125%" height="15" fill="rgb(226,81,46)" fg:x="449" fg:w="5"/><text x="37.2962%" y="366.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:103) (10 samples, 0.83%)</title><rect x="37.7063%" y="372" width="0.8251%" height="15" fill="rgb(247,70,30)" fg:x="457" fg:w="10"/><text x="37.9563%" y="382.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:104) (9 samples, 0.74%)</title><rect x="38.5314%" y="372" width="0.7426%" height="15" fill="rgb(212,68,19)" fg:x="467" fg:w="9"/><text x="38.7814%" y="382.50"></text></g><g><title>bound (Sudoku_coordinates.py:34) (5 samples, 0.41%)</title><rect x="40.5941%" y="388" width="0.4125%" height="15" fill="rgb(240,187,13)" fg:x="492" fg:w="5"/><text x="40.8441%" y="398.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:105) (22 samples, 1.82%)</title><rect x="39.2739%" y="372" width="1.8152%" height="15" fill="rgb(223,113,26)" fg:x="476" fg:w="22"/><text x="39.5239%" y="382.50">B..</text></g><g><title>Board.clear_all (Sudoku_coordinates.py:107) (2 samples, 0.17%)</title><rect x="41.0891%" y="372" width="0.1650%" height="15" fill="rgb(206,192,2)" fg:x="498" fg:w="2"/><text x="41.3391%" y="382.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:110) (4 samples, 0.33%)</title><rect x="41.2541%" y="372" width="0.3300%" height="15" fill="rgb(241,108,4)" fg:x="500" fg:w="4"/><text x="41.5041%" y="382.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:111) (4 samples, 0.33%)</title><rect x="41.5842%" y="372" width="0.3300%" height="15" fill="rgb(247,173,49)" fg:x="504" fg:w="4"/><text x="41.8342%" y="382.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:112) (7 samples, 0.58%)</title><rect x="41.9142%" y="372" width="0.5776%" height="15" fill="rgb(224,114,35)" fg:x="508" fg:w="7"/><text x="42.1642%" y="382.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:113) (22 samples, 1.82%)</title><rect x="42.4917%" y="372" width="1.8152%" height="15" fill="rgb(245,159,27)" fg:x="515" fg:w="22"/><text x="42.7417%" y="382.50">B..</text></g><g><title>Board.clear_all (Sudoku_coordinates.py:114) (17 samples, 1.40%)</title><rect x="44.3069%" y="372" width="1.4026%" height="15" fill="rgb(245,172,44)" fg:x="537" fg:w="17"/><text x="44.5569%" y="382.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:115) (3 samples, 0.25%)</title><rect x="45.7096%" y="372" width="0.2475%" height="15" fill="rgb(236,23,11)" fg:x="554" fg:w="3"/><text x="45.9596%" y="382.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:116) (5 samples, 0.41%)</title><rect x="45.9571%" y="372" width="0.4125%" height="15" fill="rgb(205,117,38)" fg:x="557" fg:w="5"/><text x="46.2071%" y="382.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:119) (19 samples, 1.57%)</title><rect x="46.3696%" y="372" width="1.5677%" height="15" fill="rgb(237,72,25)" fg:x="562" fg:w="19"/><text x="46.6196%" y="382.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:121) (6 samples, 0.50%)</title><rect x="47.9373%" y="372" width="0.4950%" height="15" fill="rgb(244,70,9)" fg:x="581" fg:w="6"/><text x="48.1873%" y="382.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:122) (3 samples, 0.25%)</title><rect x="48.4323%" y="372" width="0.2475%" height="15" fill="rgb(217,125,39)" fg:x="587" fg:w="3"/><text x="48.6823%" y="382.50"></text></g><g><title>Board.scan (Sudoku_coordinates.py:136) (137 samples, 11.30%)</title><rect x="37.4587%" y="356" width="11.3036%" height="15" fill="rgb(235,36,10)" fg:x="454" fg:w="137"/><text x="37.7087%" y="366.50">Board.scan (Sudok..</text></g><g><title>Board.multiscan (Sudoku_coordinates.py:155) (150 samples, 12.38%)</title><rect x="36.5512%" y="340" width="12.3762%" height="15" fill="rgb(251,123,47)" fg:x="443" fg:w="150"/><text x="36.8012%" y="350.50">Board.multiscan (S..</text></g><g><title>Board.scan (Sudoku_coordinates.py:138) (2 samples, 0.17%)</title><rect x="48.7624%" y="356" width="0.1650%" height="15" fill="rgb(221,13,13)" fg:x="591" fg:w="2"/><text x="49.0124%" y="366.50"></text></g><g><title>Board.multiscan (Sudoku_coordinates.py:151) (27 samples, 2.23%)</title><rect x="49.2574%" y="356" width="2.2277%" height="15" fill="rgb(238,131,9)" fg:x="597" fg:w="27"/><text x="49.5074%" y="366.50">B..</text></g><g><title>Board.deep_clone (Sudoku_coordinates.py:91) (22 samples, 1.82%)</title><rect x="49.6700%" y="372" width="1.8152%" height="15" fill="rgb(211,50,8)" fg:x="602" fg:w="22"/><text x="49.9200%" y="382.50">B..</text></g><g><title>clone (Sudoku_coordinates.py:38) (20 samples, 1.65%)</title><rect x="49.8350%" y="388" width="1.6502%" height="15" fill="rgb(245,182,24)" fg:x="604" fg:w="20"/><text x="50.0850%" y="398.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:104) (2 samples, 0.17%)</title><rect x="51.6502%" y="388" width="0.1650%" height="15" fill="rgb(242,14,37)" fg:x="626" fg:w="2"/><text x="51.9002%" y="398.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:105) (3 samples, 0.25%)</title><rect x="51.8152%" y="388" width="0.2475%" height="15" fill="rgb(246,228,12)" fg:x="628" fg:w="3"/><text x="52.0652%" y="398.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:112) (2 samples, 0.17%)</title><rect x="52.0627%" y="388" width="0.1650%" height="15" fill="rgb(213,55,15)" fg:x="631" fg:w="2"/><text x="52.3127%" y="398.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:113) (6 samples, 0.50%)</title><rect x="52.2277%" y="388" width="0.4950%" height="15" fill="rgb(209,9,3)" fg:x="633" fg:w="6"/><text x="52.4777%" y="398.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:114) (6 samples, 0.50%)</title><rect x="52.7228%" y="388" width="0.4950%" height="15" fill="rgb(230,59,30)" fg:x="639" fg:w="6"/><text x="52.9728%" y="398.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:119) (2 samples, 0.17%)</title><rect x="53.3828%" y="388" width="0.1650%" height="15" fill="rgb(209,121,21)" fg:x="647" fg:w="2"/><text x="53.6328%" y="398.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:121) (3 samples, 0.25%)</title><rect x="53.5479%" y="388" width="0.2475%" height="15" fill="rgb(220,109,13)" fg:x="649" fg:w="3"/><text x="53.7979%" y="398.50"></text></g><g><title>Board.multiscan (Sudoku_coordinates.py:153) (29 samples, 2.39%)</title><rect x="51.4851%" y="356" width="2.3927%" height="15" fill="rgb(232,18,1)" fg:x="624" fg:w="29"/><text x="51.7351%" y="366.50">Bo..</text></g><g><title>Board.insert (Sudoku_coordinates.py:97) (28 samples, 2.31%)</title><rect x="51.5677%" y="372" width="2.3102%" height="15" fill="rgb(215,41,42)" fg:x="625" fg:w="28"/><text x="51.8177%" y="382.50">B..</text></g><g><title>Board.scan (Sudoku_coordinates.py:134) (4 samples, 0.33%)</title><rect x="53.8779%" y="372" width="0.3300%" height="15" fill="rgb(224,123,36)" fg:x="653" fg:w="4"/><text x="54.1279%" y="382.50"></text></g><g><title>Board.scan (Sudoku_coordinates.py:135) (7 samples, 0.58%)</title><rect x="54.2079%" y="372" width="0.5776%" height="15" fill="rgb(240,125,3)" fg:x="657" fg:w="7"/><text x="54.4579%" y="382.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:103) (8 samples, 0.66%)</title><rect x="55.3630%" y="388" width="0.6601%" height="15" fill="rgb(205,98,50)" fg:x="671" fg:w="8"/><text x="55.6130%" y="398.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:104) (15 samples, 1.24%)</title><rect x="56.0231%" y="388" width="1.2376%" height="15" fill="rgb(205,185,37)" fg:x="679" fg:w="15"/><text x="56.2731%" y="398.50"></text></g><g><title>bound (Sudoku_coordinates.py:34) (2 samples, 0.17%)</title><rect x="59.2409%" y="404" width="0.1650%" height="15" fill="rgb(238,207,15)" fg:x="718" fg:w="2"/><text x="59.4909%" y="414.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:105) (29 samples, 2.39%)</title><rect x="57.2607%" y="388" width="2.3927%" height="15" fill="rgb(213,199,42)" fg:x="694" fg:w="29"/><text x="57.5107%" y="398.50">Bo..</text></g><g><title>bound (Sudoku_coordinates.py:35) (3 samples, 0.25%)</title><rect x="59.4059%" y="404" width="0.2475%" height="15" fill="rgb(235,201,11)" fg:x="720" fg:w="3"/><text x="59.6559%" y="414.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:107) (4 samples, 0.33%)</title><rect x="59.6535%" y="388" width="0.3300%" height="15" fill="rgb(207,46,11)" fg:x="723" fg:w="4"/><text x="59.9035%" y="398.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:110) (2 samples, 0.17%)</title><rect x="59.9835%" y="388" width="0.1650%" height="15" fill="rgb(241,35,35)" fg:x="727" fg:w="2"/><text x="60.2335%" y="398.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:111) (8 samples, 0.66%)</title><rect x="60.1485%" y="388" width="0.6601%" height="15" fill="rgb(243,32,47)" fg:x="729" fg:w="8"/><text x="60.3985%" y="398.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:112) (5 samples, 0.41%)</title><rect x="60.8086%" y="388" width="0.4125%" height="15" fill="rgb(247,202,23)" fg:x="737" fg:w="5"/><text x="61.0586%" y="398.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:113) (29 samples, 2.39%)</title><rect x="61.2211%" y="388" width="2.3927%" height="15" fill="rgb(219,102,11)" fg:x="742" fg:w="29"/><text x="61.4711%" y="398.50">Bo..</text></g><g><title>Board.clear_all (Sudoku_coordinates.py:114) (20 samples, 1.65%)</title><rect x="63.6139%" y="388" width="1.6502%" height="15" fill="rgb(243,110,44)" fg:x="771" fg:w="20"/><text x="63.8639%" y="398.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:115) (10 samples, 0.83%)</title><rect x="65.2640%" y="388" width="0.8251%" height="15" fill="rgb(222,74,54)" fg:x="791" fg:w="10"/><text x="65.5140%" y="398.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:116) (5 samples, 0.41%)</title><rect x="66.0891%" y="388" width="0.4125%" height="15" fill="rgb(216,99,12)" fg:x="801" fg:w="5"/><text x="66.3391%" y="398.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:119) (15 samples, 1.24%)</title><rect x="66.5842%" y="388" width="1.2376%" height="15" fill="rgb(226,22,26)" fg:x="807" fg:w="15"/><text x="66.8342%" y="398.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:121) (8 samples, 0.66%)</title><rect x="67.8218%" y="388" width="0.6601%" height="15" fill="rgb(217,163,10)" fg:x="822" fg:w="8"/><text x="68.0718%" y="398.50"></text></g><g><title>Board.scan (Sudoku_coordinates.py:136) (168 samples, 13.86%)</title><rect x="54.7855%" y="372" width="13.8614%" height="15" fill="rgb(213,25,53)" fg:x="664" fg:w="168"/><text x="55.0355%" y="382.50">Board.scan (Sudoku_co..</text></g><g><title>Board.multiscan (Sudoku_coordinates.py:155) (180 samples, 14.85%)</title><rect x="53.8779%" y="356" width="14.8515%" height="15" fill="rgb(252,105,26)" fg:x="653" fg:w="180"/><text x="54.1279%" y="366.50">Board.multiscan (Sudoku..</text></g><g><title>Board.multiscan (Sudoku_coordinates.py:151) (17 samples, 1.40%)</title><rect x="68.8944%" y="372" width="1.4026%" height="15" fill="rgb(220,39,43)" fg:x="835" fg:w="17"/><text x="69.1444%" y="382.50"></text></g><g><title>Board.deep_clone (Sudoku_coordinates.py:91) (16 samples, 1.32%)</title><rect x="68.9769%" y="388" width="1.3201%" height="15" fill="rgb(229,68,48)" fg:x="836" fg:w="16"/><text x="69.2269%" y="398.50"></text></g><g><title>clone (Sudoku_coordinates.py:38) (14 samples, 1.16%)</title><rect x="69.1419%" y="404" width="1.1551%" height="15" fill="rgb(252,8,32)" fg:x="838" fg:w="14"/><text x="69.3919%" y="414.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:103) (2 samples, 0.17%)</title><rect x="70.3795%" y="404" width="0.1650%" height="15" fill="rgb(223,20,43)" fg:x="853" fg:w="2"/><text x="70.6295%" y="414.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:104) (5 samples, 0.41%)</title><rect x="70.5446%" y="404" width="0.4125%" height="15" fill="rgb(229,81,49)" fg:x="855" fg:w="5"/><text x="70.7946%" y="414.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:105) (4 samples, 0.33%)</title><rect x="70.9571%" y="404" width="0.3300%" height="15" fill="rgb(236,28,36)" fg:x="860" fg:w="4"/><text x="71.2071%" y="414.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:116) (2 samples, 0.17%)</title><rect x="71.5347%" y="404" width="0.1650%" height="15" fill="rgb(249,185,26)" fg:x="867" fg:w="2"/><text x="71.7847%" y="414.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:119) (3 samples, 0.25%)</title><rect x="71.6997%" y="404" width="0.2475%" height="15" fill="rgb(249,174,33)" fg:x="869" fg:w="3"/><text x="71.9497%" y="414.50"></text></g><g><title>Board.multiscan (Sudoku_coordinates.py:153) (21 samples, 1.73%)</title><rect x="70.2970%" y="372" width="1.7327%" height="15" fill="rgb(233,201,37)" fg:x="852" fg:w="21"/><text x="70.5470%" y="382.50"></text></g><g><title>Board.insert (Sudoku_coordinates.py:97) (20 samples, 1.65%)</title><rect x="70.3795%" y="388" width="1.6502%" height="15" fill="rgb(221,78,26)" fg:x="853" fg:w="20"/><text x="70.6295%" y="398.50"></text></g><g><title>Board.scan (Sudoku_coordinates.py:134) (3 samples, 0.25%)</title><rect x="72.0297%" y="388" width="0.2475%" height="15" fill="rgb(250,127,30)" fg:x="873" fg:w="3"/><text x="72.2797%" y="398.50"></text></g><g><title>Board.scan (Sudoku_coordinates.py:135) (5 samples, 0.41%)</title><rect x="72.2772%" y="388" width="0.4125%" height="15" fill="rgb(230,49,44)" fg:x="876" fg:w="5"/><text x="72.5272%" y="398.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:103) (4 samples, 0.33%)</title><rect x="72.9373%" y="404" width="0.3300%" height="15" fill="rgb(229,67,23)" fg:x="884" fg:w="4"/><text x="73.1873%" y="414.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:104) (5 samples, 0.41%)</title><rect x="73.2673%" y="404" width="0.4125%" height="15" fill="rgb(249,83,47)" fg:x="888" fg:w="5"/><text x="73.5173%" y="414.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:105) (19 samples, 1.57%)</title><rect x="73.6799%" y="404" width="1.5677%" height="15" fill="rgb(215,43,3)" fg:x="893" fg:w="19"/><text x="73.9299%" y="414.50"></text></g><g><title>bound (Sudoku_coordinates.py:35) (5 samples, 0.41%)</title><rect x="74.8350%" y="420" width="0.4125%" height="15" fill="rgb(238,154,13)" fg:x="907" fg:w="5"/><text x="75.0850%" y="430.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:107) (4 samples, 0.33%)</title><rect x="75.2475%" y="404" width="0.3300%" height="15" fill="rgb(219,56,2)" fg:x="912" fg:w="4"/><text x="75.4975%" y="414.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:111) (4 samples, 0.33%)</title><rect x="75.5776%" y="404" width="0.3300%" height="15" fill="rgb(233,0,4)" fg:x="916" fg:w="4"/><text x="75.8276%" y="414.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:112) (5 samples, 0.41%)</title><rect x="75.9076%" y="404" width="0.4125%" height="15" fill="rgb(235,30,7)" fg:x="920" fg:w="5"/><text x="76.1576%" y="414.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:113) (14 samples, 1.16%)</title><rect x="76.3201%" y="404" width="1.1551%" height="15" fill="rgb(250,79,13)" fg:x="925" fg:w="14"/><text x="76.5701%" y="414.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:114) (13 samples, 1.07%)</title><rect x="77.4752%" y="404" width="1.0726%" height="15" fill="rgb(211,146,34)" fg:x="939" fg:w="13"/><text x="77.7252%" y="414.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:115) (5 samples, 0.41%)</title><rect x="78.5479%" y="404" width="0.4125%" height="15" fill="rgb(228,22,38)" fg:x="952" fg:w="5"/><text x="78.7979%" y="414.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:116) (3 samples, 0.25%)</title><rect x="78.9604%" y="404" width="0.2475%" height="15" fill="rgb(235,168,5)" fg:x="957" fg:w="3"/><text x="79.2104%" y="414.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:119) (12 samples, 0.99%)</title><rect x="79.2079%" y="404" width="0.9901%" height="15" fill="rgb(221,155,16)" fg:x="960" fg:w="12"/><text x="79.4579%" y="414.50"></text></g><g><title>Board.scan (Sudoku_coordinates.py:136) (92 samples, 7.59%)</title><rect x="72.6898%" y="388" width="7.5908%" height="15" fill="rgb(215,215,53)" fg:x="881" fg:w="92"/><text x="72.9398%" y="398.50">Board.scan..</text></g><g><title>Board.multiscan (Sudoku_coordinates.py:155) (101 samples, 8.33%)</title><rect x="72.0297%" y="372" width="8.3333%" height="15" fill="rgb(223,4,10)" fg:x="873" fg:w="101"/><text x="72.2797%" y="382.50">Board.multis..</text></g><g><title>Board.multiscan (Sudoku_coordinates.py:151) (22 samples, 1.82%)</title><rect x="80.5281%" y="388" width="1.8152%" height="15" fill="rgb(234,103,6)" fg:x="976" fg:w="22"/><text x="80.7781%" y="398.50">B..</text></g><g><title>Board.deep_clone (Sudoku_coordinates.py:91) (19 samples, 1.57%)</title><rect x="80.7756%" y="404" width="1.5677%" height="15" fill="rgb(227,97,0)" fg:x="979" fg:w="19"/><text x="81.0256%" y="414.50"></text></g><g><title>clone (Sudoku_coordinates.py:38) (19 samples, 1.57%)</title><rect x="80.7756%" y="420" width="1.5677%" height="15" fill="rgb(234,150,53)" fg:x="979" fg:w="19"/><text x="81.0256%" y="430.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:116) (3 samples, 0.25%)</title><rect x="82.5908%" y="420" width="0.2475%" height="15" fill="rgb(228,201,54)" fg:x="1001" fg:w="3"/><text x="82.8408%" y="430.50"></text></g><g><title>Board.multiscan (Sudoku_coordinates.py:153) (8 samples, 0.66%)</title><rect x="82.3432%" y="388" width="0.6601%" height="15" fill="rgb(222,22,37)" fg:x="998" fg:w="8"/><text x="82.5932%" y="398.50"></text></g><g><title>Board.insert (Sudoku_coordinates.py:97) (8 samples, 0.66%)</title><rect x="82.3432%" y="404" width="0.6601%" height="15" fill="rgb(237,53,32)" fg:x="998" fg:w="8"/><text x="82.5932%" y="414.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:103) (5 samples, 0.41%)</title><rect x="83.5809%" y="420" width="0.4125%" height="15" fill="rgb(233,25,53)" fg:x="1013" fg:w="5"/><text x="83.8309%" y="430.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:104) (3 samples, 0.25%)</title><rect x="83.9934%" y="420" width="0.2475%" height="15" fill="rgb(210,40,34)" fg:x="1018" fg:w="3"/><text x="84.2434%" y="430.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:105) (8 samples, 0.66%)</title><rect x="84.2409%" y="420" width="0.6601%" height="15" fill="rgb(241,220,44)" fg:x="1021" fg:w="8"/><text x="84.4909%" y="430.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:107) (2 samples, 0.17%)</title><rect x="84.9010%" y="420" width="0.1650%" height="15" fill="rgb(235,28,35)" fg:x="1029" fg:w="2"/><text x="85.1510%" y="430.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:111) (3 samples, 0.25%)</title><rect x="85.1485%" y="420" width="0.2475%" height="15" fill="rgb(210,56,17)" fg:x="1032" fg:w="3"/><text x="85.3985%" y="430.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:112) (7 samples, 0.58%)</title><rect x="85.3960%" y="420" width="0.5776%" height="15" fill="rgb(224,130,29)" fg:x="1035" fg:w="7"/><text x="85.6460%" y="430.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:113) (11 samples, 0.91%)</title><rect x="85.9736%" y="420" width="0.9076%" height="15" fill="rgb(235,212,8)" fg:x="1042" fg:w="11"/><text x="86.2236%" y="430.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:114) (3 samples, 0.25%)</title><rect x="86.8812%" y="420" width="0.2475%" height="15" fill="rgb(223,33,50)" fg:x="1053" fg:w="3"/><text x="87.1312%" y="430.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:115) (3 samples, 0.25%)</title><rect x="87.1287%" y="420" width="0.2475%" height="15" fill="rgb(219,149,13)" fg:x="1056" fg:w="3"/><text x="87.3787%" y="430.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:116) (7 samples, 0.58%)</title><rect x="87.3762%" y="420" width="0.5776%" height="15" fill="rgb(250,156,29)" fg:x="1059" fg:w="7"/><text x="87.6262%" y="430.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:119) (13 samples, 1.07%)</title><rect x="87.9538%" y="420" width="1.0726%" height="15" fill="rgb(216,193,19)" fg:x="1066" fg:w="13"/><text x="88.2038%" y="430.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:121) (4 samples, 0.33%)</title><rect x="89.0264%" y="420" width="0.3300%" height="15" fill="rgb(216,135,14)" fg:x="1079" fg:w="4"/><text x="89.2764%" y="430.50"></text></g><g><title>Board.multiscan (Sudoku_coordinates.py:155) (78 samples, 6.44%)</title><rect x="83.0033%" y="388" width="6.4356%" height="15" fill="rgb(241,47,5)" fg:x="1006" fg:w="78"/><text x="83.2533%" y="398.50">Board.mu..</text></g><g><title>Board.scan (Sudoku_coordinates.py:136) (77 samples, 6.35%)</title><rect x="83.0858%" y="404" width="6.3531%" height="15" fill="rgb(233,42,35)" fg:x="1007" fg:w="77"/><text x="83.3358%" y="414.50">Board.sc..</text></g><g><title>Board.multiscan (Sudoku_coordinates.py:151) (45 samples, 3.71%)</title><rect x="89.4389%" y="404" width="3.7129%" height="15" fill="rgb(231,13,6)" fg:x="1084" fg:w="45"/><text x="89.6889%" y="414.50">Boar..</text></g><g><title>Board.deep_clone (Sudoku_coordinates.py:91) (45 samples, 3.71%)</title><rect x="89.4389%" y="420" width="3.7129%" height="15" fill="rgb(207,181,40)" fg:x="1084" fg:w="45"/><text x="89.6889%" y="430.50">Boar..</text></g><g><title>clone (Sudoku_coordinates.py:38) (45 samples, 3.71%)</title><rect x="89.4389%" y="436" width="3.7129%" height="15" fill="rgb(254,173,49)" fg:x="1084" fg:w="45"/><text x="89.6889%" y="446.50">clon..</text></g><g><title>Board.clear_all (Sudoku_coordinates.py:114) (3 samples, 0.25%)</title><rect x="93.3168%" y="436" width="0.2475%" height="15" fill="rgb(221,1,38)" fg:x="1131" fg:w="3"/><text x="93.5668%" y="446.50"></text></g><g><title>Board.multiscan (Sudoku_coordinates.py:153) (6 samples, 0.50%)</title><rect x="93.1518%" y="404" width="0.4950%" height="15" fill="rgb(206,124,46)" fg:x="1129" fg:w="6"/><text x="93.4018%" y="414.50"></text></g><g><title>Board.insert (Sudoku_coordinates.py:97) (6 samples, 0.50%)</title><rect x="93.1518%" y="420" width="0.4950%" height="15" fill="rgb(249,21,11)" fg:x="1129" fg:w="6"/><text x="93.4018%" y="430.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:104) (2 samples, 0.17%)</title><rect x="93.8119%" y="436" width="0.1650%" height="15" fill="rgb(222,201,40)" fg:x="1137" fg:w="2"/><text x="94.0619%" y="446.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:105) (4 samples, 0.33%)</title><rect x="93.9769%" y="436" width="0.3300%" height="15" fill="rgb(235,61,29)" fg:x="1139" fg:w="4"/><text x="94.2269%" y="446.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:112) (3 samples, 0.25%)</title><rect x="94.3894%" y="436" width="0.2475%" height="15" fill="rgb(219,207,3)" fg:x="1144" fg:w="3"/><text x="94.6394%" y="446.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:113) (2 samples, 0.17%)</title><rect x="94.6370%" y="436" width="0.1650%" height="15" fill="rgb(222,56,46)" fg:x="1147" fg:w="2"/><text x="94.8870%" y="446.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:119) (5 samples, 0.41%)</title><rect x="94.9670%" y="436" width="0.4125%" height="15" fill="rgb(239,76,54)" fg:x="1151" fg:w="5"/><text x="95.2170%" y="446.50"></text></g><g><title>Board.multiscan (Sudoku_coordinates.py:155) (23 samples, 1.90%)</title><rect x="93.6469%" y="404" width="1.8977%" height="15" fill="rgb(231,124,27)" fg:x="1135" fg:w="23"/><text x="93.8969%" y="414.50">B..</text></g><g><title>Board.scan (Sudoku_coordinates.py:136) (23 samples, 1.90%)</title><rect x="93.6469%" y="420" width="1.8977%" height="15" fill="rgb(249,195,6)" fg:x="1135" fg:w="23"/><text x="93.8969%" y="430.50">B..</text></g><g><title>Board.clear_all (Sudoku_coordinates.py:123) (2 samples, 0.17%)</title><rect x="95.3795%" y="436" width="0.1650%" height="15" fill="rgb(237,174,47)" fg:x="1156" fg:w="2"/><text x="95.6295%" y="446.50"></text></g><g><title>Board.multiscan (Sudoku_coordinates.py:151) (15 samples, 1.24%)</title><rect x="95.5446%" y="420" width="1.2376%" height="15" fill="rgb(206,201,31)" fg:x="1158" fg:w="15"/><text x="95.7946%" y="430.50"></text></g><g><title>Board.deep_clone (Sudoku_coordinates.py:91) (14 samples, 1.16%)</title><rect x="95.6271%" y="436" width="1.1551%" height="15" fill="rgb(231,57,52)" fg:x="1159" fg:w="14"/><text x="95.8771%" y="446.50"></text></g><g><title>clone (Sudoku_coordinates.py:38) (14 samples, 1.16%)</title><rect x="95.6271%" y="452" width="1.1551%" height="15" fill="rgb(248,177,22)" fg:x="1159" fg:w="14"/><text x="95.8771%" y="462.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:105) (2 samples, 0.17%)</title><rect x="96.9472%" y="452" width="0.1650%" height="15" fill="rgb(215,211,37)" fg:x="1175" fg:w="2"/><text x="97.1972%" y="462.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:115) (2 samples, 0.17%)</title><rect x="97.1122%" y="452" width="0.1650%" height="15" fill="rgb(241,128,51)" fg:x="1177" fg:w="2"/><text x="97.3622%" y="462.50"></text></g><g><title>Board.multiscan (Sudoku_coordinates.py:153) (7 samples, 0.58%)</title><rect x="96.7822%" y="420" width="0.5776%" height="15" fill="rgb(227,165,31)" fg:x="1173" fg:w="7"/><text x="97.0322%" y="430.50"></text></g><g><title>Board.insert (Sudoku_coordinates.py:97) (6 samples, 0.50%)</title><rect x="96.8647%" y="436" width="0.4950%" height="15" fill="rgb(228,167,24)" fg:x="1174" fg:w="6"/><text x="97.1147%" y="446.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:103) (2 samples, 0.17%)</title><rect x="97.4422%" y="452" width="0.1650%" height="15" fill="rgb(228,143,12)" fg:x="1181" fg:w="2"/><text x="97.6922%" y="462.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:107) (2 samples, 0.17%)</title><rect x="97.6898%" y="452" width="0.1650%" height="15" fill="rgb(249,149,8)" fg:x="1184" fg:w="2"/><text x="97.9398%" y="462.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:113) (4 samples, 0.33%)</title><rect x="97.9373%" y="452" width="0.3300%" height="15" fill="rgb(243,35,44)" fg:x="1187" fg:w="4"/><text x="98.1873%" y="462.50"></text></g><g><title>Board.multiscan (Sudoku_coordinates.py:155) (16 samples, 1.32%)</title><rect x="97.3597%" y="420" width="1.3201%" height="15" fill="rgb(246,89,9)" fg:x="1180" fg:w="16"/><text x="97.6097%" y="430.50"></text></g><g><title>Board.scan (Sudoku_coordinates.py:136) (15 samples, 1.24%)</title><rect x="97.4422%" y="436" width="1.2376%" height="15" fill="rgb(233,213,13)" fg:x="1181" fg:w="15"/><text x="97.6922%" y="446.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:119) (3 samples, 0.25%)</title><rect x="98.4323%" y="452" width="0.2475%" height="15" fill="rgb(233,141,41)" fg:x="1193" fg:w="3"/><text x="98.6823%" y="462.50"></text></g><g><title>Board.multiscan (Sudoku_coordinates.py:151) (2 samples, 0.17%)</title><rect x="98.6799%" y="436" width="0.1650%" height="15" fill="rgb(239,167,4)" fg:x="1196" fg:w="2"/><text x="98.9299%" y="446.50"></text></g><g><title>Board.deep_clone (Sudoku_coordinates.py:91) (2 samples, 0.17%)</title><rect x="98.6799%" y="452" width="0.1650%" height="15" fill="rgb(209,217,16)" fg:x="1196" fg:w="2"/><text x="98.9299%" y="462.50"></text></g><g><title>clone (Sudoku_coordinates.py:38) (2 samples, 0.17%)</title><rect x="98.6799%" y="468" width="0.1650%" height="15" fill="rgb(219,88,35)" fg:x="1196" fg:w="2"/><text x="98.9299%" y="478.50"></text></g><g><title>Board.multiscan (Sudoku_coordinates.py:153) (2 samples, 0.17%)</title><rect x="98.8449%" y="436" width="0.1650%" height="15" fill="rgb(220,193,23)" fg:x="1198" fg:w="2"/><text x="99.0949%" y="446.50"></text></g><g><title>Board.insert (Sudoku_coordinates.py:97) (2 samples, 0.17%)</title><rect x="98.8449%" y="452" width="0.1650%" height="15" fill="rgb(230,90,52)" fg:x="1198" fg:w="2"/><text x="99.0949%" y="462.50"></text></g><g><title>Board.multiscan (Sudoku_coordinates.py:155) (2 samples, 0.17%)</title><rect x="99.0099%" y="436" width="0.1650%" height="15" fill="rgb(252,106,19)" fg:x="1200" fg:w="2"/><text x="99.2599%" y="446.50"></text></g><g><title>Board.scan (Sudoku_coordinates.py:136) (2 samples, 0.17%)</title><rect x="99.0099%" y="452" width="0.1650%" height="15" fill="rgb(206,74,20)" fg:x="1200" fg:w="2"/><text x="99.2599%" y="462.50"></text></g><g><title>Board.multiscan (Sudoku_coordinates.py:151) (2 samples, 0.17%)</title><rect x="99.1749%" y="452" width="0.1650%" height="15" fill="rgb(230,138,44)" fg:x="1202" fg:w="2"/><text x="99.4249%" y="462.50"></text></g><g><title>Board.deep_clone (Sudoku_coordinates.py:91) (2 samples, 0.17%)</title><rect x="99.1749%" y="468" width="0.1650%" height="15" fill="rgb(235,182,43)" fg:x="1202" fg:w="2"/><text x="99.4249%" y="478.50"></text></g><g><title>clone (Sudoku_coordinates.py:38) (2 samples, 0.17%)</title><rect x="99.1749%" y="484" width="0.1650%" height="15" fill="rgb(242,16,51)" fg:x="1202" fg:w="2"/><text x="99.4249%" y="494.50"></text></g><g><title>Board.multiscan (Sudoku_coordinates.py:153) (2 samples, 0.17%)</title><rect x="99.3399%" y="452" width="0.1650%" height="15" fill="rgb(248,9,4)" fg:x="1204" fg:w="2"/><text x="99.5899%" y="462.50"></text></g><g><title>Board.insert (Sudoku_coordinates.py:97) (2 samples, 0.17%)</title><rect x="99.3399%" y="468" width="0.1650%" height="15" fill="rgb(210,31,22)" fg:x="1204" fg:w="2"/><text x="99.5899%" y="478.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:105) (2 samples, 0.17%)</title><rect x="99.3399%" y="484" width="0.1650%" height="15" fill="rgb(239,54,39)" fg:x="1204" fg:w="2"/><text x="99.5899%" y="494.50"></text></g><g><title>Board.clear_all (Sudoku_coordinates.py:104) (2 samples, 0.17%)</title><rect x="99.5050%" y="484" width="0.1650%" height="15" fill="rgb(230,99,41)" fg:x="1206" fg:w="2"/><text x="99.7550%" y="494.50"></text></g><g><title>all (1,212 samples, 100%)</title><rect x="0.0000%" y="52" width="100.0000%" height="15" fill="rgb(253,106,12)" fg:x="0" fg:w="1212"/><text x="0.2500%" y="62.50"></text></g><g><title>&lt;module&gt; (Sudoku_coordinates.py:301) (1,212 samples, 100.00%)</title><rect x="0.0000%" y="68" width="100.0000%" height="15" fill="rgb(213,46,41)" fg:x="0" fg:w="1212"/><text x="0.2500%" y="78.50">&lt;module&gt; (Sudoku_coordinates.py:301)</text></g><g><title>Board.all_solutions (Sudoku_coordinates.py:168) (1,212 samples, 100.00%)</title><rect x="0.0000%" y="84" width="100.0000%" height="15" fill="rgb(215,133,35)" fg:x="0" fg:w="1212"/><text x="0.2500%" y="94.50">Board.all_solutions (Sudoku_coordinates.py:168)</text></g><g><title>Board.multiscan (Sudoku_coordinates.py:159) (1,212 samples, 100.00%)</title><rect x="0.0000%" y="100" width="100.0000%" height="15" fill="rgb(213,28,5)" fg:x="0" fg:w="1212"/><text x="0.2500%" y="110.50">Board.multiscan (Sudoku_coordinates.py:159)</text></g><g><title>Board.multiscan (Sudoku_coordinates.py:159) (1,212 samples, 100.00%)</title><rect x="0.0000%" y="116" width="100.0000%" height="15" fill="rgb(215,77,49)" fg:x="0" fg:w="1212"/><text x="0.2500%" y="126.50">Board.multiscan (Sudoku_coordinates.py:159)</text></g><g><title>Board.multiscan (Sudoku_coordinates.py:159) (1,212 samples, 100.00%)</title><rect x="0.0000%" y="132" width="100.0000%" height="15" fill="rgb(248,100,22)" fg:x="0" fg:w="1212"/><text x="0.2500%" y="142.50">Board.multiscan (Sudoku_coordinates.py:159)</text></g><g><title>Board.multiscan (Sudoku_coordinates.py:159) (1,212 samples, 100.00%)</title><rect x="0.0000%" y="148" width="100.0000%" height="15" fill="rgb(208,67,9)" fg:x="0" fg:w="1212"/><text x="0.2500%" y="158.50">Board.multiscan (Sudoku_coordinates.py:159)</text></g><g><title>Board.multiscan (Sudoku_coordinates.py:159) (1,211 samples, 99.92%)</title><rect x="0.0825%" y="164" width="99.9175%" height="15" fill="rgb(219,133,21)" fg:x="1" fg:w="1211"/><text x="0.3325%" y="174.50">Board.multiscan (Sudoku_coordinates.py:159)</text></g><g><title>Board.multiscan (Sudoku_coordinates.py:159) (1,210 samples, 99.83%)</title><rect x="0.1650%" y="180" width="99.8350%" height="15" fill="rgb(246,46,29)" fg:x="2" fg:w="1210"/><text x="0.4150%" y="190.50">Board.multiscan (Sudoku_coordinates.py:159)</text></g><g><title>Board.multiscan (Sudoku_coordinates.py:159) (1,210 samples, 99.83%)</title><rect x="0.1650%" y="196" width="99.8350%" height="15" fill="rgb(246,185,52)" fg:x="2" fg:w="1210"/><text x="0.4150%" y="206.50">Board.multiscan (Sudoku_coordinates.py:159)</text></g><g><title>Board.multiscan (Sudoku_coordinates.py:159) (1,208 samples, 99.67%)</title><rect x="0.3300%" y="212" width="99.6700%" height="15" fill="rgb(252,136,11)" fg:x="4" fg:w="1208"/><text x="0.5800%" y="222.50">Board.multiscan (Sudoku_coordinates.py:159)</text></g><g><title>Board.multiscan (Sudoku_coordinates.py:159) (1,204 samples, 99.34%)</title><rect x="0.6601%" y="228" width="99.3399%" height="15" fill="rgb(219,138,53)" fg:x="8" fg:w="1204"/><text x="0.9101%" y="238.50">Board.multiscan (Sudoku_coordinates.py:159)</text></g><g><title>Board.multiscan (Sudoku_coordinates.py:159) (1,191 samples, 98.27%)</title><rect x="1.7327%" y="244" width="98.2673%" height="15" fill="rgb(211,51,23)" fg:x="21" fg:w="1191"/><text x="1.9827%" y="254.50">Board.multiscan (Sudoku_coordinates.py:159)</text></g><g><title>Board.multiscan (Sudoku_coordinates.py:159) (1,179 samples, 97.28%)</title><rect x="2.7228%" y="260" width="97.2772%" height="15" fill="rgb(247,221,28)" fg:x="33" fg:w="1179"/><text x="2.9728%" y="270.50">Board.multiscan (Sudoku_coordinates.py:159)</text></g><g><title>Board.multiscan (Sudoku_coordinates.py:159) (1,156 samples, 95.38%)</title><rect x="4.6205%" y="276" width="95.3795%" height="15" fill="rgb(251,222,45)" fg:x="56" fg:w="1156"/><text x="4.8705%" y="286.50">Board.multiscan (Sudoku_coordinates.py:159)</text></g><g><title>Board.multiscan (Sudoku_coordinates.py:159) (1,093 samples, 90.18%)</title><rect x="9.8185%" y="292" width="90.1815%" height="15" fill="rgb(217,162,53)" fg:x="119" fg:w="1093"/><text x="10.0685%" y="302.50">Board.multiscan (Sudoku_coordinates.py:159)</text></g><g><title>Board.multiscan (Sudoku_coordinates.py:159) (1,015 samples, 83.75%)</title><rect x="16.2541%" y="308" width="83.7459%" height="15" fill="rgb(229,93,14)" fg:x="197" fg:w="1015"/><text x="16.5041%" y="318.50">Board.multiscan (Sudoku_coordinates.py:159)</text></g><g><title>Board.multiscan (Sudoku_coordinates.py:159) (829 samples, 68.40%)</title><rect x="31.6007%" y="324" width="68.3993%" height="15" fill="rgb(209,67,49)" fg:x="383" fg:w="829"/><text x="31.8507%" y="334.50">Board.multiscan (Sudoku_coordinates.py:159)</text></g><g><title>Board.multiscan (Sudoku_coordinates.py:159) (618 samples, 50.99%)</title><rect x="49.0099%" y="340" width="50.9901%" height="15" fill="rgb(213,87,29)" fg:x="594" fg:w="618"/><text x="49.2599%" y="350.50">Board.multiscan (Sudoku_coordinates.py:159)</text></g><g><title>Board.multiscan (Sudoku_coordinates.py:159) (379 samples, 31.27%)</title><rect x="68.7294%" y="356" width="31.2706%" height="15" fill="rgb(205,151,52)" fg:x="833" fg:w="379"/><text x="68.9794%" y="366.50">Board.multiscan (Sudoku_coordinates.py:159)</text></g><g><title>Board.multiscan (Sudoku_coordinates.py:159) (238 samples, 19.64%)</title><rect x="80.3630%" y="372" width="19.6370%" height="15" fill="rgb(253,215,39)" fg:x="974" fg:w="238"/><text x="80.6130%" y="382.50">Board.multiscan (Sudoku_coordin..</text></g><g><title>Board.multiscan (Sudoku_coordinates.py:159) (128 samples, 10.56%)</title><rect x="89.4389%" y="388" width="10.5611%" height="15" fill="rgb(221,220,41)" fg:x="1084" fg:w="128"/><text x="89.6889%" y="398.50">Board.multiscan..</text></g><g><title>Board.multiscan (Sudoku_coordinates.py:159) (54 samples, 4.46%)</title><rect x="95.5446%" y="404" width="4.4554%" height="15" fill="rgb(218,133,21)" fg:x="1158" fg:w="54"/><text x="95.7946%" y="414.50">Board..</text></g><g><title>Board.multiscan (Sudoku_coordinates.py:159) (16 samples, 1.32%)</title><rect x="98.6799%" y="420" width="1.3201%" height="15" fill="rgb(221,193,43)" fg:x="1196" fg:w="16"/><text x="98.9299%" y="430.50"></text></g><g><title>Board.multiscan (Sudoku_coordinates.py:159) (10 samples, 0.83%)</title><rect x="99.1749%" y="436" width="0.8251%" height="15" fill="rgb(240,128,52)" fg:x="1202" fg:w="10"/><text x="99.4249%" y="446.50"></text></g><g><title>Board.multiscan (Sudoku_coordinates.py:155) (6 samples, 0.50%)</title><rect x="99.5050%" y="452" width="0.4950%" height="15" fill="rgb(253,114,12)" fg:x="1206" fg:w="6"/><text x="99.7550%" y="462.50"></text></g><g><title>Board.scan (Sudoku_coordinates.py:136) (6 samples, 0.50%)</title><rect x="99.5050%" y="468" width="0.4950%" height="15" fill="rgb(215,223,47)" fg:x="1206" fg:w="6"/><text x="99.7550%" y="478.50"></text></g></svg></svg>
