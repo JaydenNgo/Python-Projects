@@ -3,7 +3,7 @@ deck = [i for i in range(1,11) for j in range(4)] + [10 for i in range(12)]
 random.shuffle(deck) 
     
 def move(a,b,t=1,n=0):
-    for i in range(t):
+    for _ in range(t):
         b.append(a[n])
         a.remove(a[n])
 
