@@ -181,46 +181,6 @@ class Board:
 
 #Take input and clear new inputs
 '''
-script = [
-          '4,1', '5,2',
-          'D', '7,5', '6,7', 
-          'D', '2,8', '8,9', 
-          'D', '9,4', '5,5', 
-          'D', '8,2', '6,3',
-          'D', '2,2', '6,4',
-          'D', '4,7', '7,8', '6,9',
-          'D', '7,2', '4,5', '5,6', 
-          'D', '8,3', '9,6', 
-          'D'
-        ]
-
-script = [
-          '8,1', '2,2', '6,4', '1,9',
-          'D', '8,6', 
-          'D', '2,5', '9,6', 
-          'D', '7,1', '6,3', '4,6', '1,8', 
-          'D', '9,1', '4,3', '3,5', '8,8',
-          'D', '3,3', '5,7',
-          'D', '2,3', '3,4', '9,5', '5,6', '6,9',
-          'D', '9,2', '8,4', '1,7', 
-          'D', '2,4', '7,6', '9,8',
-          'D'
-        ]
-
-print()
-row = 1
-while 0 < row < 10:
-  for coord in script:
-    if coord in ("u","U"):
-      row -= 1
-    elif coord in ("d","D"):
-      row += 1
-    else:
-      num, col = int(coord[0]), int(coord[2])
-      print(row-1,col-1,num)
-      original.insert(num, row-1, col-1)
-  break
-  
 
 # Michelle
 start_board = [
@@ -277,7 +237,7 @@ start_board = [
   [x, x, 8, x, x, 9, x, x, x]
 ]
 
-# 4 min 40s
+# 4 min ish
 start_board = [
   [x, x, x, x, x, 4, x, 9, x], 
   [x, x, 8, x, x, x, x, x, x], 
