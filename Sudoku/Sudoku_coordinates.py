@@ -123,17 +123,17 @@ class Board:
         #(row,col,square)
         for seq_type in (row,col,square):
             save = set()
-            for seq in seq_type:
-                if len(seq) == 1:
-                    singleton = seq[0]
+            for cell in seq_type:
+                if len(cell) == 1:
+                    singleton = cell[0]
                     if singleton in save:
                         global issues; issues += 1
                         return False                        #If duplicate found, raise error     
                     else:
                         save.add(singleton)                 #Otherwise save to be checked and skip remove
             
-                elif num in seq: 
-                    seq.remove(num)
+                elif num in cell: 
+                    cell.remove(num)
                     self.size -= 1
         
         return True
@@ -157,7 +157,7 @@ class Board:
     # Recursively tries all combinations of given board and adds them to solutions
     def multiscan(self, solution):
         i,j = self.not_checked[0]
-        
+
         global multi_count; multi_count += len(self.board[i][j])
         for k in self.board[i][j]:                #Assert that each option is correct/valid
             b = self.deep_clone()
