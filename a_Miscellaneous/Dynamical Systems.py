@@ -33,7 +33,7 @@ def degree(x):
 # func^n(x0)
 def dyn(func, n, x0):
     seq = []
-    for i in range(n):
+    for _ in range(n):
         x0 = func(x0)
         if x0 in seq:
             print(f"\t{len(seq)} cycle")
@@ -43,7 +43,7 @@ def dyn(func, n, x0):
 
 def gen_dyn(func, n, x0):
     seq = []
-    for i in range(n):
+    for _ in range(n):
         x0 = func(x0)
         if x0 in seq:
             print(f"\t{len(seq)} cycle")

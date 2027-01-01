@@ -10,12 +10,12 @@ def permute(elements):
 
 
 def find(search,elements):
-  count = 0
-  for j in permute(elements):
-      for ind,num in enumerate(j):
-        if j[ind:ind+len(search)] == search:
-          count += 1
-          break
-  print(count)
+    count = 0
+    for j in permute(elements):
+        for ind,num in enumerate(j):
+            if j[ind:ind+len(search)] == search:
+                count += 1
+                break
+    print(count)
 
 find(([0,0,0,0,0,1,1,1,1]), [i for i in range(8)])
