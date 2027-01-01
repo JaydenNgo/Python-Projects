@@ -1,12 +1,12 @@
 import math
 # returns largest n byte number
 def max_num(n):
-  return 2**(8*n)-1
-  
+	return 2**(8*n)-1
+	
 def int_requried(n):
-  return math.ceil(math.log2(n+1)/8)
-  
-  
+	return math.ceil(math.log2(n+1)/8)
+	
+	
 numbers = [i for i in range(100000)]
 # length: how many bytes (2 can hold up to 65,535)
 # byteorder: 'big' or 'little' (stay consistent!)
@@ -21,17 +21,17 @@ print(largest)
 with open('simple.bin', 'wb') as f:
     f.write(b"\n")
     for n in numbers:
-      # Increase byte size
-      if n > largest:
-        byte += 1
-        largest = max_num(byte)
-        breakpoints.append(b)
-        b = 0
-      f.write(n.to_bytes(byte, byteorder='big'))
-      #print(n,byte)
-      b += 1
+        # Increase byte size
+        if n > largest:
+            byte += 1
+            largest = max_num(byte)
+            breakpoints.append(b)
+            b = 0
+        f.write(n.to_bytes(byte, byteorder='big'))
+        #print(n,byte)
+        b += 1
     breakpoints.append(b)
-      
+			
 
 ''' '''
 decoded = []
@@ -50,10 +50,10 @@ with open('simple.bin', 'rb') as f:
             c += 1
         print(read_byte)
         read_byte += 1
-        
+				
 
 
 
 for i in decoded:
-   print(i)
-   pass
+    print(i)
+    pass
